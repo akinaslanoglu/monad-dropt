@@ -29,6 +29,7 @@ import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 
 import { defineChain } from "viem";
 import { monadTestnet } from "viem/chains";
 import { SEALED_ABI, SEALED_BYTECODE } from "./sealed-artifact";
+import { CATEGORIES, CONDITIONS, Engraving, SAMPLES, lotTitle, parseLot, type Category, type Condition } from "./lots";
 
 declare global {
   interface Window {
@@ -68,22 +69,9 @@ const loadSealed = (contract: string, dropId: bigint, who: string): Sealed | nul
   }
 };
 
-const PRESETS = {
-  fresh: {
-    tone: "leaf" as const,
-    min: 0.5,
-    commit: 30,
-    reveal: 30,
-    titles: ["Sıcak Simit Tablası • Merkez Fırın", "Ekşi Mayalı Ekmek • Talas Fırını", "Pastırmalı Börek • Kocasinan", "Kayseri Yağlaması • Melikgazi"],
-  },
-  closing: {
-    tone: "accent" as const,
-    min: 0.2,
-    commit: 20,
-    reveal: 20,
-    titles: ["Kayseri Mantısı (5 porsiyon) • Lokanta", "Günün Çorbası + Pide • Esnaf", "Künefe Kutusu • Tatlıcı", "Sandviç Paketi • Kampüs Kafe"],
-  },
-};
+/** Örnek lotların tabanı (MON, ölçekle çarpılır) */
+const SAMPLE_MIN = 0.5;
+const RUSH_MIN = 0.2;
 const SCALES = [1, 0.1, 0.01];
 
 /* ════════════════════════════ Tipler ════════════════════════════ */
@@ -166,7 +154,14 @@ function phaseOf(d: Drop, nowSec: number): Phase {
   if (nowSec < Number(d.revealEndTime)) return "reveal";
   return "settle";
 }
-const clock = (s: number) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, "0")}`;
+const clock = (sec: number) => {
+  const s = Math.max(0, Math.floor(sec));
+  const two = (n: number) => String(n).padStart(2, "0");
+  const h = Math.floor(s / 3600);
+  const ms = `${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}`;
+  if (h >= 24) return `${Math.floor(h / 24)} gün ${h % 24} sa`;
+  return h ? `${h}:${ms}` : ms;
+};
 
 const ERR_TR: Record<string, string> = {
   NotOwner: "Sadece kontrat sahibi",
@@ -459,7 +454,20 @@ export default function Page() {
   const [botBal, setBotBal] = useState<bigint | null>(null);
   const [rush, setRush] = useState<Rush>({ phase: "idle", rows: [] });
 
-  const [form, setForm] = useState({ title: "Simit Tablası • Fırın", min: "0.05", commit: "30", reveal: "30" });
+  const [form, setForm] = useState<{ name: string; detail: string; category: Category; condition: Condition; min: string; commit: string; reveal: string }>({
+    name: "",
+    detail: "",
+    category: "Kulaklık",
+    condition: "Kutusu açılmamış",
+    min: "0,05",
+    commit: "600",
+    reveal: "600",
+  });
+
+  const [view, setView] = useState<View>("salon");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [cat, setCat] = useState<Category | "Hepsi">("Hepsi");
+  const [search, setSearch] = useState("");
 
   // Polling fonksiyonları için güncel değerler
   const contractRef = useRef(contract);
@@ -508,6 +516,28 @@ export default function Page() {
     if (SCALES.includes(sc)) setScale(sc);
     return () => clearInterval(id);
   }, []);
+
+  /* ─── Menü: görünüm adres çubuğundaki #bölüm ile eşleşir (geri tuşu çalışır) ─── */
+  useEffect(() => {
+    const sync = () => {
+      const h = window.location.hash.slice(1);
+      setView(isView(h) ? h : "salon");
+      window.scrollTo(0, 0);
+    };
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenuOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+  const go = (v: View) => {
+    setMenuOpen(false);
+    window.location.hash = v;
+  };
 
   /* ─── Zincir saati senkronu (geri sayımlar zincirle aynı aksın) ─── */
   useEffect(() => {
@@ -561,11 +591,12 @@ export default function Page() {
       c && latestKnown !== null && from !== null && from <= latestKnown
         ? publicClient.getContractEvents({ address: c, abi: SEALED_ABI, fromBlock: from, toBlock: latestKnown })
         : Promise.resolve([]);
-    // Benim teklif durumum: görünen (bitmemiş + son 9) ihaleler için
+    // Benim teklif durumum: bitmemişler + son 9 + bu tarayıcıdan zarf verdiğim ihaleler
+    const settledIds = dropsRef.current.filter((d) => d.settled).map((d) => d.id);
     const watch = dropsRef.current
       .filter((d) => !d.settled)
-      .concat(dropsRef.current.filter((d) => d.settled).slice(-9))
-      .map((d) => d.id);
+      .map((d) => d.id)
+      .concat(settledIds.filter((id, i) => i >= settledIds.length - 9 || (!!c && !!me && !!loadSealed(c, id, me))));
     const bnP = publicClient.getBlockNumber();
     const readsP = Promise.all([
       c ? publicClient.readContract({ address: c, abi: SEALED_ABI, functionName: "getAllDrops" }) : Promise.resolve(null),
@@ -664,7 +695,7 @@ export default function Page() {
         await publicClient.readContract({ address: contract, abi: SEALED_ABI, functionName: "nextDropId" });
         setOwner(await publicClient.readContract({ address: contract, abi: SEALED_ABI, functionName: "owner" }));
       } catch {
-        toast("err", "Kontrat okunamadı", "Bu adres mühürlü ihale (DroptSealed) kontratı olmayabilir ya da RPC yoğun. 'değiştir' ile yeni kontrat yayınla.");
+        toast("err", "Kontrat okunamadı", "Bu adres mühürlü ihale (DroptSealed) kontratı olmayabilir ya da RPC yoğun. Kurallar ve kontrat sayfasından değiştirebilirsin.");
       }
     })();
   }, [contract, toast]);
@@ -717,7 +748,7 @@ export default function Page() {
     }
     if (needMM || !fastMode) {
       if (!account) {
-        toast("err", "Cüzdan bağlı değil", "Sağ üstten MetaMask'ı bağla.");
+        toast("err", "Cüzdan bağlı değil", "Cüzdan sayfasından MetaMask'ı bağla ya da hızlı cüzdanı aç.");
         return null;
       }
       if (wrongChain) {
@@ -813,8 +844,10 @@ export default function Page() {
     if (act.kind === "local") {
       // Popup'sız: hepsi aynı anda (sadece gas harcar → reserve kuralına takılmaz)
       const from = act.account.address;
+      // Gas başlık uzunluğuyla artar: tahmin en uzun başlığa göre yapılır
+      const longest = datas.reduce((a, b) => (b.length > a.length ? b : a));
       const sent = await withLock(from, async () => {
-        const est = await publicClient.estimateGas({ account: from, to: contract, data: datas[0] });
+        const est = await publicClient.estimateGas({ account: from, to: contract, data: longest });
         const gas = (est * 13n) / 10n + 20_000n;
         const nonce = await publicClient.getTransactionCount({ address: from, blockTag: "pending" });
         const res = await Promise.all(datas.map((data, i) => sendLocal(act.account, { to: contract, data, gas }, nonce + i)));
@@ -835,40 +868,51 @@ export default function Page() {
     return { ids, avg };
   };
 
-  const createDrops = async (items: DropInput[], label: string) => {
+  const createDrops = async (items: DropInput[], label: string): Promise<boolean> => {
     const act = requireReady();
-    if (!act) return;
+    if (!act) return false;
     setBusy(label);
     try {
       const { ids, avg } = await sendCreates(act, items);
-      toast("ok", `İhale açıldı ${ids.map((i) => `#${i}`).join(", ")} • ${avg}ms`, items.map((i) => i.title).join(" · "));
+      toast("ok", `Lot ${ids.join(", ")} müzayedede • ${avg}ms`, items.map((i) => parseLot(i.title).name).join(", "));
       refresh();
+      return true;
     } catch (e) {
       console.error("İhale hatası:", e);
-      toast("err", "İhale açılamadı", errorDetail(e));
+      toast("err", "Lot açılamadı", errorDetail(e));
+      return false;
     } finally {
       setBusy(null);
     }
   };
 
-  const presetInput = (kind: keyof typeof PRESETS, n = 0): DropInput => {
-    const p = PRESETS[kind];
-    return {
-      title: p.titles[(n + Math.floor(Math.random() * p.titles.length)) % p.titles.length],
-      min: toWei(p.min * scale),
-      commit: BigInt(p.commit),
-      reveal: BigInt(p.reveal),
-    };
+  const fillMarket = async () => {
+    const start = Math.floor(Math.random() * SAMPLES.length);
+    const items = Array.from({ length: 4 }, (_, i) => ({
+      title: lotTitle(SAMPLES[(start + i) % SAMPLES.length]),
+      min: toWei(SAMPLE_MIN * scale),
+      commit: 30n,
+      reveal: 30n,
+    }));
+    if (await createDrops(items, "market")) go("salon");
   };
 
-  const createManual = () => {
+  const changeScale = (v: number) => {
+    setScale(v);
+    localStorage.setItem(LS.scale, String(v));
+  };
+
+  const createManual = async () => {
+    let item: DropInput;
     try {
-      createDrops(
-        [{ title: form.title.trim() || "Ürün", min: parseMon(form.min), commit: BigInt(form.commit), reveal: BigInt(form.reveal) }],
-        "manual",
-      );
+      item = { title: lotTitle(form), min: parseMon(form.min), commit: BigInt(form.commit), reveal: BigInt(form.reveal) };
     } catch {
-      toast("err", "Form değerleri geçersiz");
+      return toast("err", "Taban fiyat geçersiz", "Örnek: 0,05");
+    }
+    if (item.min <= 0n) return toast("err", "Taban fiyat 0'dan büyük olmalı");
+    if (await createDrops([item], "manual")) {
+      setForm((f) => ({ ...f, name: "", detail: "" }));
+      go("salon");
     }
   };
 
@@ -973,7 +1017,7 @@ export default function Page() {
       toast(
         "ok",
         bid > 0n ? `İhale sonuçlandı • ${ms}ms • Kazanan ${short(ev?.winner)}` : `İhale teklifsiz kapandı • ${ms}ms`,
-        bid > 0n ? `${mon(bid)} MON → İşletmeye %95 ${mon(ev!.sellerAmount)} · Dropt'a %5 ${mon(ev!.fee)}` : undefined,
+        bid > 0n ? `${mon(bid)} MON → Satıcıya %95 ${mon(ev!.sellerAmount)} · Dropt'a %5 ${mon(ev!.fee)}` : undefined,
       );
       refresh();
     } catch (e) {
@@ -1079,7 +1123,7 @@ export default function Page() {
   const runRush = async () => {
     if (!contract) return toast("err", "Önce kontratı kur");
     const b = burner;
-    if (!b || !burnerBal) return toast("err", "Hızlı cüzdan boş", "Hücum alıcılarını hızlı cüzdan fonlar: önce 'Yükle'.");
+    if (!b || !burnerBal) return toast("err", "Hızlı cüzdan boş", "Alıcıları hızlı cüzdan fonlar: önce Cüzdan sayfasından yükle.");
     const local: Actor = { kind: "local", account: b };
     const setRow = (i: number, patch: Partial<RushRow>) =>
       setRush((r) => ({ ...r, rows: r.rows.map((row, j) => (j === i ? { ...row, ...patch } : row)) }));
@@ -1089,7 +1133,7 @@ export default function Page() {
     try {
       const fees = await getFees(true);
       const bots = loadBots(botCount);
-      const min = toWei(PRESETS.closing.min * scale);
+      const min = toWei(RUSH_MIN * scale);
       // Her alıcı farklı, gizli bir teklif: taban × 1,00–2,00
       const bids = bots.map(() => min + (min * BigInt(Math.floor(Math.random() * 100))) / 100n);
       const deposits = bids.map(padDeposit);
@@ -1101,7 +1145,7 @@ export default function Page() {
         .map((x, i) => ({ x, amt: bals[i] < needs[i] ? (needs[i] * 11n) / 10n - bals[i] : 0n }))
         .filter((y) => y.amt > 0n);
       const total = toFund.reduce((a, y) => a + y.amt, 0n);
-      const createCost = 260_000n * fees.maxFeePerGas;
+      const createCost = 400_000n * fees.maxFeePerGas;
       if (burnerBal < total + createCost + 30_000n * fees.maxFeePerGas * BigInt(toFund.length)) {
         throw new Error(`Hızlı cüzdanda ~${mon(total + createCost, 3)} MON gerekli, ${mon(burnerBal, 3)} var. 'Yükle' ile artır ya da ölçeği küçült.`);
       }
@@ -1111,9 +1155,9 @@ export default function Page() {
         await s.done;
       }
 
-      // 1) İşletme 20+20 sn'lik kapalı zarf ihalesi açar
-      setRush((r) => ({ ...r, msg: "İşletme 18:00 kapalı zarf ihalesini açıyor…" }));
-      const title = PRESETS.closing.titles[Math.floor(Math.random() * PRESETS.closing.titles.length)];
+      // 1) Satıcı 20+20 sn'lik kapalı zarf ihalesi açar
+      setRush((r) => ({ ...r, msg: "Satıcı lotu kürsüye çıkarıyor…" }));
+      const title = lotTitle(SAMPLES[Math.floor(Math.random() * SAMPLES.length)]);
       const { ids } = await sendCreates(local, [{ title, min, commit: 20n, reveal: 20n }]);
       const dropId = ids[0];
       if (!dropId) throw new Error("İhale açılamadı");
@@ -1205,7 +1249,7 @@ export default function Page() {
       setRush((r) => ({ ...r, phase: "açılış", msg: `${rows.length} zarf aynı anda açılıyor…` }));
       await fire("reveal", await signAll("revealBid", REVEAL_GAS, () => undefined));
 
-      // 5) Reveal bitince sonuçlandır (%95 işletme / %5 Dropt)
+      // 5) Reveal bitince sonuçlandır (%95 satıcı / %5 Dropt)
       setRush((r) => ({ ...r, phase: "sonuç", msg: "Zarf açma süresi doluyor, ardından ihale sonuçlandırılacak…" }));
       while (chainNowSec() < revealEnd + 1) await sleep(250);
       for (let i = 0; i < 40; i++) {
@@ -1221,12 +1265,12 @@ export default function Page() {
       const winBid = ev ? ev.sellerAmount + ev.fee : 0n;
       upsertFeed(s.hash, { status: "success", ms, block: receipt.blockNumber, who: ev?.winner, amount: winBid, fee: ev?.fee }, "hızlı");
       setRush((r) => ({ ...r, phase: "bitti", msg: undefined, winner: ev?.winner, winBid }));
-      if (ev) toast("ok", `İhale #${dropId} sonuçlandı • ${ms}ms`, `Kazanan ${short(ev.winner)} · ${mon(winBid)} MON → İşletmeye %95, Dropt'a %5`);
+      if (ev) toast("ok", `İhale #${dropId} sonuçlandı • ${ms}ms`, `Kazanan ${short(ev.winner)} · ${mon(winBid)} MON → Satıcıya %95, Dropt'a %5`);
       refresh();
     } catch (e) {
       console.error("Hücum hatası:", e);
       setRush((r) => ({ ...r, phase: "bitti", msg: humanError(e) }));
-      toast("err", "Hücum durdu", errorDetail(e));
+      toast("err", "Gösteri durdu", errorDetail(e));
     }
   };
 
@@ -1264,14 +1308,15 @@ export default function Page() {
   const volume = drops.filter((d) => d.settled).reduce((a, d) => a + d.highestBid, 0n);
   const measured = feed.filter((f) => f.ms !== undefined && f.status === "success");
   const avgMs = measured.length ? Math.round(measured.reduce((a, f) => a + (f.ms ?? 0), 0) / measured.length) : null;
-  const lastMs = measured[0]?.ms ?? null;
-  const onChainTx = feed.filter((f) => f.status === "success").length;
-  const dropTitle = (id?: bigint) => drops.find((d) => d.id === id)?.title ?? (id ? `#${id}` : "—");
+  const dropTitle = (id?: bigint) => {
+    const d = drops.find((x) => x.id === id);
+    return d ? `${d.id}. ${parseLot(d.title).name}` : id ? `Lot ${id}` : "—";
+  };
   const isOwner = !!account && !!owner && account.toLowerCase() === owner.toLowerCase();
   const me = fastMode && burner ? burner.address : account;
+  const activeBal = fastMode && burner ? burnerBal : mmBal;
   const countOf = (id: bigint, kind: FeedKind) => feed.filter((f) => f.dropId === id && f.kind === kind && f.status !== "reverted").length;
   const liveDrops = drops.filter((d) => phaseOf(d, chainNow) !== "done").sort((a, b) => Number(b.id - a.id));
-  const sortedDrops = [...liveDrops, ...drops.filter((d) => phaseOf(d, chainNow) === "done").sort((a, b) => Number(b.id - a.id)).slice(0, 6)];
 
   const rushCommitBlocks = new Set(rush.rows.map((r) => r.commit.block?.toString()).filter(Boolean));
   const rushRevealBlocks = new Set(rush.rows.map((r) => r.reveal.block?.toString()).filter(Boolean));
@@ -1289,491 +1334,673 @@ export default function Page() {
     }
   };
 
+  const ready = mounted && now > 0;
+  const same = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  const sealedOf = (d: Drop) => (contract && me && mounted ? loadSealed(contract, d.id, me) : null);
+  const newestFirst = (a: Drop, b: Drop) => Number(b.id - a.id);
+
+  const doneDrops = drops.filter((d) => d.settled).sort(newestFirst);
+  const myBids = drops.filter((d) => mine[d.id.toString()]?.committed || sealedOf(d) || same(d.highestBidder, me)).sort(newestFirst);
+  const mySales = drops.filter((d) => same(d.seller, me)).sort(newestFirst);
+  const toOpen = myBids.filter((d) => phaseOf(d, chainNow) === "reveal" && sealedOf(d) && !mine[d.id.toString()]?.revealed);
+  const otherBids = myBids.filter((d) => !toOpen.includes(d));
+
+  const q = search.trim().toLocaleLowerCase("tr");
+  const matches = (d: Drop) => (cat === "Hepsi" || parseLot(d.title).category === cat) && (!q || d.title.toLocaleLowerCase("tr").includes(q));
+  const shownLive = liveDrops.filter(matches);
+  // Kürsü: teklife açık olanlar içinde süresi en yakın dolacak lot
+  const podium =
+    shownLive.filter((d) => phaseOf(d, chainNow) === "commit").sort((a, b) => Number(a.commitEndTime - b.commitEndTime))[0] ?? shownLive[0];
+
+  const lotCard = (d: Drop, big = false) => {
+    const k = d.id.toString();
+    return (
+      <LotCard
+        key={k}
+        d={d}
+        big={big}
+        chainNow={chainNow}
+        ready={ready}
+        mine={mine[k]}
+        sealed={sealedOf(d)}
+        commits={countOf(d.id, "commit")}
+        reveals={countOf(d.id, "reveal")}
+        pending={pendingDrops[k]}
+        bid={bidInput[k]}
+        onBid={(v) => setBidInput((b) => ({ ...b, [k]: v }))}
+        onCommit={() => commit(d)}
+        onReveal={() => reveal(d)}
+        onSettle={() => settle(d)}
+        onReclaim={() => reclaim(d)}
+        me={me}
+      />
+    );
+  };
+  const lotGrid = (list: Drop[]) => <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{list.map((d) => lotCard(d))}</div>;
+
+  const badges: Partial<Record<View, number>> = { salon: liveDrops.length, teklif: toOpen.length };
+
+  const menu = (
+    <nav aria-label="Ana menü" className="flex h-full flex-col overflow-y-auto bg-felt px-4 py-6 text-paper">
+      <button onClick={() => go("salon")} className="px-3 text-left">
+        <span className="block font-display text-4xl leading-none text-brass">Dropt</span>
+        <span className="mt-1 block text-sm text-paper/75">Kapalı zarf müzayedesi</span>
+      </button>
+      <button onClick={() => go("yeni")} className={`${BTN_BRASS} mt-6 w-full`}>
+        + Yeni lot ekle
+      </button>
+      {MENU.map((g) => (
+        <div key={g.title} className="mt-6">
+          <div className="px-3 pb-1 text-xs text-paper/70">{g.title}</div>
+          {g.items.map((v) => (
+            <button
+              key={v}
+              onClick={() => go(v)}
+              aria-current={view === v ? "page" : undefined}
+              className={`flex w-full items-center justify-between rounded-sm px-3 py-2.5 text-left text-[15px] transition-colors ${
+                view === v ? "bg-paper font-bold text-ink" : "text-paper hover:bg-felt-deep"
+              }`}
+            >
+              {VIEWS[v].menu}
+              {!!badges[v] && (
+                <span className={`min-w-6 rounded-sm px-1.5 text-center font-mono text-sm font-bold ${v === "teklif" ? "bg-stamp text-sheet" : "bg-brass text-ink"}`}>
+                  {badges[v]}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
+
   return (
-    <div className="min-h-screen bg-bg text-cream">
-      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(247,163,75,0.10),transparent_55%)]" />
+    <div className="min-h-screen lg:pl-64">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 lg:block">{menu}</aside>
+      {menuOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menü">
+          <button className="absolute inset-0 h-full w-full bg-ink/60" onClick={() => setMenuOpen(false)} aria-label="Menüyü kapat" />
+          <div className="absolute inset-y-0 left-0 w-72 max-w-[85vw]">{menu}</div>
+        </div>
+      )}
 
       {/* ═══ Üst bar ═══ */}
-      <header className="sticky top-0 z-30 border-b border-line/60 bg-bg/85 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4">
-          <div className="font-display text-2xl font-extrabold tracking-tight">
-            Drop<span className="text-accent">t</span>
-          </div>
-          <HeadStat label="Platform kasası (%5)" value={`${mon(treasury, 2)} MON`} />
-          <HeadStat label="İhale hacmi" value={`${mon(volume, 2)} MON`} sub={`${drops.filter((d) => d.settled).length} ihale sonuçlandı`} />
-          <HeadStat
-            label="Ortalama onay"
-            value={avgMs !== null ? `${avgMs} ms` : onChainTx ? "—" : "Henüz işlem yok"}
-            sub={
-              lastMs !== null
-                ? `son ${lastMs} ms · ${measured.length} işlem`
-                : onChainTx
-                  ? `${onChainTx} işlem zincirde · süre işlemi yapan tarayıcıda ölçülür`
-                  : undefined
-            }
-          />
-          <div className="ml-auto flex items-center gap-2">
-            {wrongChain && (
-              <button onClick={switchChain} className="rounded-xl bg-red-500/90 px-3 py-2.5 text-sm font-bold text-white hover:bg-red-400">
-                Monad Testnet&apos;e geç
-              </button>
-            )}
-            {account ? (
-              <a
-                href={addrUrl(account)}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-xl border border-line px-4 py-2 text-right transition hover:border-accent/60"
-              >
-                <div className="font-mono text-xs text-muted">{short(account)}</div>
-                <div className="text-sm font-bold tabular-nums">{mmBal !== null ? `${mon(mmBal, 2)} MON` : "…"}</div>
-              </a>
-            ) : (
-              <button
-                onClick={connect}
-                className="rounded-xl border border-line px-5 py-3 text-sm font-bold transition hover:border-accent hover:text-accent"
-              >
-                MetaMask bağla
-              </button>
-            )}
-          </div>
+      <header className="sticky top-0 z-20 flex items-center gap-3 border-b-2 border-ink bg-paper px-4 py-3 sm:px-8">
+        <button onClick={() => setMenuOpen(true)} aria-expanded={menuOpen} className={`${BTN_LINE} relative lg:hidden`}>
+          Menü
+          {toOpen.length > 0 && <span className="absolute -right-1.5 -top-1.5 h-3.5 w-3.5 rounded-full bg-stamp" />}
+        </button>
+        <span className="hidden font-display text-2xl sm:inline lg:hidden">Dropt</span>
+        <div className="hidden gap-8 lg:flex">
+          <HeadStat label="Satılan toplam" value={`${mon(volume, 2)} MON`} />
+          <HeadStat label="Sonuçlanan" value={`${doneDrops.length} lot`} />
+          <HeadStat label="Ortalama onay" value={avgMs !== null ? `${avgMs} ms` : "Ölçülmedi"} />
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {wrongChain && (
+            <button onClick={switchChain} className={BTN_STAMP}>
+              Monad Testnet&apos;e geç
+            </button>
+          )}
+          {me ? (
+            <button onClick={() => go("cuzdan")} className={`${BTN_LINE} !py-1.5 text-right leading-tight`}>
+              <span className="block font-mono text-xs font-normal">
+                {fastMode ? "hızlı" : "MetaMask"} {short(me)}
+              </span>
+              <span className="block tabular-nums">{activeBal !== null ? `${mon(activeBal, 2)} MON` : "…"}</span>
+            </button>
+          ) : (
+            <button onClick={connect} className={BTN_INK}>
+              MetaMask bağla
+            </button>
+          )}
         </div>
       </header>
 
-      <main className="relative mx-auto max-w-6xl space-y-8 px-5 pb-16 pt-10">
-        {/* ═══ Hero ═══ */}
-        <section className="grid items-end gap-8 lg:grid-cols-[1.4fr_1fr]">
-          <div>
-            <h1 className="font-display text-5xl font-extrabold leading-[1.02] tracking-tight sm:text-6xl lg:text-7xl">
-              Teklifini mühürle. Kurucu bile göremez.
-            </h1>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted">
-              Fırın ve kafelerin elinde kalan ürünler kapalı zarf ihalesiyle satılır. Önce teklifini mühürlersin, süre dolunca zarflar açılır.
-              En yüksek teklif kazanır, kaybedenin parası anında geri döner.
-            </p>
-            <div className="mt-5 flex flex-wrap gap-2 text-xs text-muted">
-              <Chip>Mühür = keccak256(ihale, adres, teklif, gizli anahtar)</Chip>
-              <Chip>Kazanan teklifin %95&apos;i işletmeye, %5&apos;i Dropt&apos;a</Chip>
-              <Chip>Kaybedene anında iade</Chip>
-            </div>
-          </div>
+      <main className="mx-auto max-w-6xl px-4 pb-20 pt-8 sm:px-8">
+        <h1 className="font-display text-4xl leading-tight sm:text-5xl">{VIEWS[view].title}</h1>
+        <p className="mt-2 max-w-2xl text-soft">{VIEWS[view].lead}</p>
 
-          {/* Hızlı Cüzdan */}
-          <div className="rounded-2xl bg-card p-6">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-baseline gap-3">
-                <span className="text-lg font-bold">Hızlı Cüzdan</span>
-                <span className="text-lg font-bold tabular-nums text-accent">{burnerBal !== null ? `${mon(burnerBal, 2)} MON` : "0,00 MON"}</span>
-              </div>
-              <button
-                onClick={toggleFast}
-                className={`relative h-7 w-12 shrink-0 rounded-full transition ${fastMode ? "bg-accent" : "bg-line"}`}
-                aria-label="Hızlı cüzdanı aç/kapat"
-                title={fastMode ? "Açık: işlemler onay penceresi açmadan" : "Kapalı: işlemler MetaMask ile"}
-              >
-                <span className={`absolute top-1 h-5 w-5 rounded-full bg-cream transition-all ${fastMode ? "left-6" : "left-1"}`} />
-              </button>
-            </div>
-            <p className="mt-2 text-sm leading-relaxed text-muted">
-              Tek dokunuşla mühürler ve açar, onay penceresi açmaz. Anahtarı bu tarayıcıda durur, yalnızca testnet MON&apos;u koy.
-            </p>
-            {burner ? (
-              <>
-                <button onClick={copyBurner} className="mt-3 border-b border-cream/40 pb-0.5 text-sm font-semibold hover:border-accent hover:text-accent">
-                  {short(burner.address)} adresini kopyala
-                </button>
-                <div className="mt-4 flex gap-2">
-                  <input
-                    value={topUp}
-                    onChange={(e) => setTopUp(e.target.value)}
-                    className="w-20 rounded-xl border border-line bg-bg px-3 py-2 text-right font-mono text-sm outline-none focus:border-accent"
-                    aria-label="Yüklenecek MON"
-                  />
-                  <button
-                    onClick={fundBurner}
-                    disabled={!!busy}
-                    className="flex-1 rounded-xl bg-accent px-3 py-2 text-sm font-bold text-bg hover:brightness-110 disabled:opacity-50"
-                  >
-                    {busy === "fund" ? "Yükleniyor…" : "MetaMask'tan yükle"}
-                  </button>
-                  <button
-                    onClick={sweepBurner}
-                    disabled={!!busy}
-                    className="rounded-xl border border-line px-3 py-2 text-sm hover:border-accent/60 disabled:opacity-50"
-                    title="Kalan bakiyeyi MetaMask'a geri gönder"
-                  >
-                    Geri al
-                  </button>
-                </div>
-              </>
-            ) : (
-              <button onClick={toggleFast} className="mt-3 border-b border-cream/40 pb-0.5 text-sm font-semibold hover:border-accent hover:text-accent">
-                Hızlı cüzdanı oluştur
-              </button>
-            )}
-          </div>
-        </section>
+        {/* Açılacak zarf uyarısı: süre kaçarsa teklif geçersiz kalır */}
+        {toOpen.length > 0 && view !== "teklif" && (
+          <button onClick={() => go("teklif")} className={`${BTN_STAMP} mt-5 w-full text-left`}>
+            {toOpen.length} zarfın açılmayı bekliyor. Süre dolmadan aç, yoksa teklifin sayılmaz.
+          </button>
+        )}
 
         {/* ═══ Kontratı bağla ═══ */}
-        {mounted && !contract && (
-          <section className="rounded-2xl border border-dashed border-line p-7">
-            <h2 className="font-display text-2xl font-bold">Kontratı bağla</h2>
-            <p className="mt-2 text-muted">
-              Mühürlü ihale kontratını (DroptSealed) buradan Monad Testnet&apos;e yayınla ya da yayınladığın adresi yapıştır.
-              {fastMode && burner ? " Hızlı cüzdan açık: onay penceresi açılmadan yayınlanır." : ""}
+        {mounted && !contract && view !== "nasil" && view !== "cuzdan" && (
+          <section className={`${PANEL} mt-6`}>
+            <h2 className="text-lg font-bold">Salonu aç</h2>
+            <p className="mt-1 text-soft">
+              Müzayede bir kontrat üzerinde yürür. Yenisini Monad Testnet&apos;e yayınla ya da elindeki adresi yapıştır.
+              {fastMode && burner ? " Hızlı cüzdan açık, onay penceresi çıkmaz." : ""}
             </p>
-            <div className="mt-5 flex flex-wrap items-center gap-3">
-              <button
-                onClick={account || (fastMode && burner) ? deploy : connect}
-                disabled={busy === "deploy"}
-                className="rounded-xl bg-accent px-5 py-3 font-bold text-bg hover:brightness-110 disabled:opacity-50"
-              >
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button onClick={account || (fastMode && burner) ? deploy : connect} disabled={busy === "deploy"} className={BTN_INK}>
                 {busy === "deploy" ? "Yayınlanıyor…" : account || (fastMode && burner) ? "Kontratı yayınla" : "Önce MetaMask bağla"}
               </button>
-              <span className="text-muted">ya da</span>
               <input
                 value={addrInput}
                 onChange={(e) => setAddrInput(e.target.value)}
                 placeholder="0x… kontrat adresi"
-                className="w-96 max-w-full rounded-xl border border-line bg-bg px-4 py-3 font-mono text-sm outline-none focus:border-accent"
+                aria-label="Kontrat adresi"
+                className={`${INPUT} max-w-96 font-mono text-sm`}
               />
-              <button onClick={useAddress} className="rounded-xl border border-line px-5 py-3 font-semibold hover:border-accent/60">
-                Bağla
+              <button onClick={useAddress} className={BTN_LINE}>
+                Adresi bağla
               </button>
             </div>
           </section>
         )}
 
-        {/* ═══ Açık ihaleler ═══ */}
-        <section>
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-            <h2 className="font-display text-3xl font-extrabold tracking-tight">Kapalı zarf ihaleleri</h2>
-            <span className="text-sm text-muted">
-              {liveDrops.length} canlı ihale · teklif veren {me ? `${fastMode ? "hızlı cüzdan" : "MetaMask"} ${short(me)}` : "bağlı değil"}
-            </span>
-          </div>
-          {sortedDrops.length === 0 ? (
-            <div className="rounded-2xl bg-card p-10 text-center text-muted">
-              {contract ? "Henüz ihale yok. Aşağıdan elinde kalanı ihaleye çıkar." : "Kontrat bağlanınca ihaleler burada canlı akacak."}
-            </div>
-          ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {sortedDrops.map((d) => {
-                const k = d.id.toString();
-                return (
-                  <DropCard
-                    key={k}
-                    d={d}
-                    chainNow={chainNow}
-                    ready={mounted && now > 0}
-                    mine={mine[k]}
-                    sealed={contract && me && mounted ? loadSealed(contract, d.id, me) : null}
-                    commits={countOf(d.id, "commit")}
-                    reveals={countOf(d.id, "reveal")}
-                    pending={pendingDrops[k]}
-                    bid={bidInput[k]}
-                    onBid={(v) => setBidInput((b) => ({ ...b, [k]: v }))}
-                    onCommit={() => commit(d)}
-                    onReveal={() => reveal(d)}
-                    onSettle={() => settle(d)}
-                    onReclaim={() => reclaim(d)}
-                    me={me}
-                  />
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* ═══ İşletme + Hücum ═══ */}
-        <section className="grid gap-4 lg:grid-cols-5">
-          <div className="self-start rounded-2xl bg-card p-6 lg:col-span-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-display text-xl font-bold">Elinde kalanı ihaleye çıkar</h2>
-                <p className="text-sm text-muted">İşletme tarafı. Taban fiyatı sen belirlersin, gerisini teklifler belirler.</p>
-              </div>
-              <label className="flex items-center gap-2 text-xs text-muted">
-                Fiyat ölçeği
-                <select
-                  value={scale}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    setScale(v);
-                    localStorage.setItem(LS.scale, String(v));
+        <div className="mt-8">
+          {view === "salon" && (
+            <>
+              {liveDrops.length > 0 && (
+                <div className="mb-6 flex flex-wrap items-center gap-2">
+                  {(["Hepsi", ...CATEGORIES] as const).map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => setCat(c)}
+                      aria-pressed={cat === c}
+                      className={`rounded-sm border px-3 py-1.5 text-sm transition-colors ${cat === c ? "border-ink bg-ink text-sheet" : "border-rule bg-sheet hover:border-ink"}`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                  <div className="w-full sm:ml-auto sm:w-44">
+                    <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Lot ara" aria-label="Lot ara" className={`${INPUT} !py-1.5 text-sm`} />
+                  </div>
+                </div>
+              )}
+              {podium ? (
+                <>
+                  {lotCard(podium, true)}
+                  {shownLive.length > 1 && (
+                    <>
+                      <h2 className="mb-4 mt-10 font-display text-2xl">Salondaki diğer lotlar</h2>
+                      {lotGrid(shownLive.filter((d) => d !== podium))}
+                    </>
+                  )}
+                </>
+              ) : liveDrops.length ? (
+                <Empty
+                  text="Bu aramaya uyan lot yok."
+                  action="Filtreyi temizle"
+                  onAction={() => {
+                    setCat("Hepsi");
+                    setSearch("");
                   }}
-                  className="rounded-lg border border-line bg-bg px-2 py-1 text-cream"
-                >
-                  {SCALES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}× {s === 1 ? "(sunum)" : s === 0.1 ? "(testnet)" : "(düşük bakiye)"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">
-              <PresetButton
-                tone="leaf"
-                title="Taze fazla ihalesi"
-                line={`taban ${monNum(PRESETS.fresh.min * scale, 2)} MON · ${PRESETS.fresh.commit} sn mühür + ${PRESETS.fresh.reveal} sn açılış`}
-                hint="Gün içinde 100 yapıldı, 80 satıldı, 20 kaldı."
-                busy={busy === "fresh"}
-                disabled={!!busy}
-                onClick={() => createDrops([presetInput("fresh")], "fresh")}
-              />
-              <PresetButton
-                tone="accent"
-                title="Akşam 18:00 ihalesi"
-                line={`taban ${monNum(PRESETS.closing.min * scale, 2)} MON · ${PRESETS.closing.commit} sn mühür + ${PRESETS.closing.reveal} sn açılış`}
-                hint="Kapanışa az kaldı, hızlı ihale."
-                busy={busy === "closing"}
-                disabled={!!busy}
-                onClick={() => createDrops([presetInput("closing")], "closing")}
-              />
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <button
-                onClick={() => createDrops([presetInput("fresh", 0), presetInput("fresh", 1), presetInput("closing", 0), presetInput("closing", 1)], "market")}
-                disabled={!!busy}
-                className="rounded-xl border border-line px-4 py-2 text-sm font-semibold hover:border-accent/60 disabled:opacity-50"
-              >
-                {busy === "market" ? "Pazar kuruluyor…" : "Pazarı doldur (4 işletme)"}
-              </button>
-              <span className="text-xs text-muted">{fastMode ? "Hızlı cüzdan açık: 4 ihale aynı anda açılır." : "MetaMask'ta her ihale için onay istenir."}</span>
-            </div>
-
-            <details className="mt-5 rounded-xl border border-line/70 p-4">
-              <summary className="cursor-pointer text-sm font-semibold">Kendi ihaleni gir</summary>
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-                <input
-                  className="col-span-2 rounded-lg border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-accent"
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                  placeholder="Ürün adı"
                 />
-                <Field label="Taban MON" v={form.min} on={(v) => setForm({ ...form, min: v })} />
-                <Field label="Mühür sn" v={form.commit} on={(v) => setForm({ ...form, commit: v })} />
-                <Field label="Açılış sn" v={form.reveal} on={(v) => setForm({ ...form, reveal: v })} />
-              </div>
-              <button
-                onClick={createManual}
-                disabled={!!busy}
-                className="mt-3 rounded-xl bg-cream px-4 py-2 text-sm font-bold text-bg hover:brightness-95 disabled:opacity-50"
+              ) : (
+                <Empty art="Kulaklık" text="Kürsü şu an boş. Sende tükenmiş bir parça varsa ilk lotu sen çıkar." action="Yeni lot ekle" onAction={() => go("yeni")} />
+              )}
+            </>
+          )}
+
+          {view === "yeni" && (
+            <div className="grid items-start gap-6 lg:grid-cols-[1fr_20rem]">
+              <form
+                className={`${PANEL} space-y-5`}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  createManual();
+                }}
               >
-                {busy === "manual" ? "Açılıyor…" : "İhaleyi aç"}
-              </button>
-            </details>
-          </div>
+                <Labeled label="Parçanın adı">
+                  <input
+                    className={INPUT}
+                    required
+                    maxLength={60}
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    placeholder="Marka ve model"
+                  />
+                </Labeled>
+                <Labeled label="Seri, yıl ya da ayırt edici özellik">
+                  <input
+                    className={INPUT}
+                    maxLength={60}
+                    value={form.detail}
+                    onChange={(e) => setForm({ ...form, detail: e.target.value })}
+                    placeholder="Sınırlı seri, 214/500"
+                  />
+                </Labeled>
+                <div className="grid gap-5 sm:grid-cols-2">
+                  <Labeled label="Kategori">
+                    <select className={INPUT} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as Category })}>
+                      {CATEGORIES.map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                  </Labeled>
+                  <Labeled label="Kondisyon">
+                    <select className={INPUT} value={form.condition} onChange={(e) => setForm({ ...form, condition: e.target.value as Condition })}>
+                      {CONDITIONS.map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                  </Labeled>
+                </div>
+                <div className="grid gap-5 sm:grid-cols-3">
+                  <Labeled label="Taban fiyat (MON)">
+                    <input className={`${INPUT} font-mono`} required inputMode="decimal" value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} />
+                  </Labeled>
+                  <Labeled label="Teklif süresi">
+                    <DurationSelect v={form.commit} on={(v) => setForm({ ...form, commit: v })} />
+                  </Labeled>
+                  <Labeled label="Zarf açma süresi">
+                    <DurationSelect v={form.reveal} on={(v) => setForm({ ...form, reveal: v })} />
+                  </Labeled>
+                </div>
+                <p className="text-sm text-soft">
+                  Alıcılar zarf açma süresinde geri gelip zarfını açmalı. Teklif süresi uzunsa bu süreyi de uzun tut. Lot açıldıktan sonra değiştirilemez.
+                </p>
+                <button type="submit" disabled={!!busy || !form.name.trim()} className={`${BTN_INK} w-full py-3.5`}>
+                  {busy === "manual" ? "Lot açılıyor…" : "Lotu müzayedeye çıkar"}
+                </button>
+              </form>
 
-          {/* Kapalı zarf hücumu */}
-          <div className="rounded-2xl bg-card p-6 lg:col-span-2">
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl font-bold">18:00 kapalı zarf hücumu</h2>
-              <label className="flex items-center gap-1 text-xs text-muted">
-                Alıcı
-                <select
-                  value={botCount}
-                  onChange={(e) => setBotCount(Number(e.target.value))}
-                  className="rounded-lg border border-line bg-bg px-2 py-1 text-cream"
-                >
-                  {[4, 6, 8].map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <p className="mt-1 text-sm text-muted">
-              İşletme 20+20 sn&apos;lik ihale açar; {botCount} ayrı cüzdan aynı blokta gizli teklif mühürler, süre dolunca aynı blokta açar, ihale
-              sonuçlanır. Hızlı cüzdan alıcıları fonlar.
-              {botBal !== null && <> Alıcılarda {mon(botBal, 2)} MON var.</>}
-            </p>
-            <button
-              onClick={runRush}
-              disabled={!["idle", "bitti"].includes(rush.phase)}
-              className="mt-4 w-full rounded-xl bg-accent px-3 py-3 text-left text-sm font-bold text-bg hover:brightness-110 disabled:opacity-50"
-            >
-              Kapalı zarf hücumunu başlat
-              <div className="text-xs font-medium opacity-80">aynı blokta {botCount} mühür → aynı blokta {botCount} zarf → %95 / %5</div>
-            </button>
-            {storedBotsExist(mounted) && (
-              <button onClick={sweepBots} disabled={!!busy} className="mt-2 text-xs text-muted underline hover:text-cream">
-                {busy === "sweepBots" ? "toplanıyor…" : "alıcılardaki MON'u geri topla"}
-              </button>
-            )}
-
-            {rush.phase !== "idle" && (
-              <div className="mt-4 rounded-xl bg-bg/60 p-4 text-sm">
-                {rush.msg && <div className="mb-2 animate-pulse text-accent">{rush.msg}</div>}
-                {rush.rows.length > 0 && (
-                  <div className="mb-3 grid grid-cols-3 gap-2 text-center">
-                    <Mini label="mühür bloğu" value={rushCommitBlocks.size ? [...rushCommitBlocks].map((b) => `#${b}`).join(" ") : "—"} cls="text-accent text-sm" />
-                    <Mini label="açılış bloğu" value={rushRevealBlocks.size ? [...rushRevealBlocks].map((b) => `#${b}`).join(" ") : "—"} cls="text-leaf text-sm" />
-                    <Mini
-                      label="ort. onay"
-                      value={rushMs.length ? `${Math.round(rushMs.reduce((a, b) => a + b, 0) / rushMs.length)} ms` : "—"}
-                      cls="text-cream"
-                    />
+              <div className="space-y-6">
+                <div className="border-2 border-ink bg-sheet">
+                  <div className="flex justify-center border-b border-rule bg-paper/60 py-5">
+                    <Engraving category={form.category} className="h-32 w-32" />
                   </div>
-                )}
-                {rush.phase === "bitti" && rush.winner && rush.winner !== ZERO && rush.winBid !== undefined && (
-                  <div className="mb-3 rounded-lg bg-accent/10 px-3 py-2 text-xs">
-                    <b className="text-accent">#{rush.dropId?.toString()} kazanan {short(rush.winner)}</b> · {mon(rush.winBid)} MON → işletmeye{" "}
-                    {mon(rush.winBid - feeOf(rush.winBid))} · Dropt&apos;a {mon(feeOf(rush.winBid))}. Diğer {rush.rows.length - 1} alıcıya anında iade.
+                  <div className="p-4">
+                    <div className="font-display text-2xl leading-tight [overflow-wrap:anywhere]">{form.name.trim() || "Parçanın adı"}</div>
+                    <div className="mt-1 text-sm text-soft [overflow-wrap:anywhere]">{form.detail.trim()}</div>
+                    <dl className="mt-3 space-y-1 border-t border-rule pt-3 text-sm">
+                      <Row k="Kondisyon" v={form.condition} />
+                      <Row k="Taban fiyat" v={`${form.min || "0"} MON`} />
+                    </dl>
                   </div>
-                )}
-                <div className="max-h-56 space-y-1 overflow-auto text-xs">
-                  {rush.rows.map((r, i) => (
-                    <div key={i} className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-muted">{short(r.bot)}</span>
-                      <span className="flex items-center gap-1.5">
-                        <span className="tabular-nums">
-                          {rush.phase === "mühür" || rush.phase === "bekle" || r.reveal.status === "bekliyor" ? "🔒 gizli" : `${mon(r.bid)} MON`}
-                        </span>
-                        <StepChip label="mühür" s={r.commit} />
-                        <StepChip label="açılış" s={r.reveal} />
-                        {rush.phase === "bitti" && rush.winner?.toLowerCase() === r.bot.toLowerCase() && (
-                          <span className="rounded bg-leaf/20 px-1.5 py-0.5 text-[11px] font-bold text-leaf">kazandı</span>
-                        )}
-                      </span>
-                    </div>
-                  ))}
+                </div>
+                <div className={PANEL}>
+                  <h2 className="font-bold">Sunum için örnek lotlar</h2>
+                  <p className="mt-1 text-sm text-soft">Koleksiyoncuların aradığı modellerden dört lot açar, teklif süresi 30 saniye. Parçalar temsilidir.</p>
+                  <button onClick={fillMarket} disabled={!!busy} className={`${BTN_LINE} mt-3 w-full`}>
+                    {busy === "market" ? "Lotlar açılıyor…" : "Dört örnek lot aç"}
+                  </button>
+                  <label className="mt-3 flex items-center justify-between gap-2 text-sm text-soft">
+                    Örnek fiyat ölçeği
+                    <ScaleSelect scale={scale} on={changeScale} />
+                  </label>
                 </div>
               </div>
-            )}
-            <p className="mt-4 text-xs leading-relaxed text-muted">
-              Mühürler yalnızca kendi slotuna yazar (commitments[ihale][adres]); aynı ihaleye gelen teklifler bile birbirine dokunmaz → Monad paralel yürütür.
-            </p>
-          </div>
-        </section>
-
-        {/* ═══ Zincir kaydı ═══ */}
-        <section className="rounded-2xl bg-card p-6">
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-            <h2 className="font-display text-xl font-bold">Zincir kaydı</h2>
-            <span className="text-xs text-muted">Mühür aşamasında yalnızca teminat görünür, teklif tutarı görünmez</span>
-          </div>
-          {feed.length === 0 ? (
-            <div className="py-6 text-center text-muted">Henüz işlem yok.</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="text-xs text-muted">
-                  <tr className="border-b border-line/60">
-                    <th className="py-2 pr-3 font-medium">Olay</th>
-                    <th className="py-2 pr-3 font-medium">İhale</th>
-                    <th className="py-2 pr-3 font-medium">Kim</th>
-                    <th className="py-2 pr-3 text-right font-medium">Tutar</th>
-                    <th className="py-2 pr-3 text-right font-medium">Onay</th>
-                    <th className="py-2 pr-3 text-right font-medium">Blok</th>
-                    <th className="py-2 font-medium">İşlem</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {feed.slice(0, 40).map((f) => (
-                    <tr key={f.hash} className="border-b border-line/40 last:border-0">
-                      <td className="py-2.5 pr-3">
-                        {f.status === "pending" ? (
-                          <span className="text-muted">bekliyor</span>
-                        ) : f.status === "reverted" ? (
-                          <span className="text-red-300">reddedildi</span>
-                        ) : f.kind === "commit" ? (
-                          <span className="font-semibold text-accent">🔒 mühür</span>
-                        ) : f.kind === "reveal" ? (
-                          <span className={`font-semibold ${f.leading ? "text-leaf" : "text-cream"}`}>✉ açıldı{f.leading ? " · lider" : ""}</span>
-                        ) : (
-                          <span className="font-semibold text-leaf">✓ sonuçlandı</span>
-                        )}
-                      </td>
-                      <td className="max-w-[200px] truncate py-2.5 pr-3">{dropTitle(f.dropId)}</td>
-                      <td className="py-2.5 pr-3 font-mono text-xs text-muted">
-                        {short(f.who)} <ViaChip via={f.via} />
-                      </td>
-                      <td className="py-2.5 pr-3 text-right tabular-nums">
-                        {f.kind === "commit" ? (
-                          <span className="text-muted">teklif gizli · teminat {f.deposit !== undefined ? mon(f.deposit) : "—"}</span>
-                        ) : f.kind === "reveal" ? (
-                          <b>{f.amount !== undefined ? `${mon(f.amount)} MON` : "—"}</b>
-                        ) : f.amount ? (
-                          <span>
-                            <b>{mon(f.amount)}</b> → %95 {mon(f.amount - (f.fee ?? 0n))} / %5 {mon(f.fee ?? 0n)}
-                          </span>
-                        ) : (
-                          <span className="text-muted">teklifsiz</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-bold tabular-nums text-accent">{f.ms !== undefined ? `${f.ms} ms` : "—"}</td>
-                      <td className="py-2.5 pr-3 text-right tabular-nums text-muted">{f.block !== undefined ? `#${f.block}` : "—"}</td>
-                      <td className="py-2.5">
-                        <a href={txUrl(f.hash)} target="_blank" rel="noreferrer" className="font-mono text-xs text-accent hover:underline">
-                          {f.hash.slice(0, 10)}…
-                        </a>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
           )}
-        </section>
 
-        {/* ═══ Alt bilgi ═══ */}
-        {contract && (
-          <footer className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
-            <div className="flex flex-wrap items-center gap-4">
-              <span>
-                Kontrat{" "}
-                <a href={addrUrl(contract)} target="_blank" rel="noreferrer" className="font-mono text-cream hover:text-accent">
-                  {short(contract)}
-                </a>
-              </span>
-              <button
-                onClick={() => {
-                  localStorage.removeItem(LS.contract);
-                  setContract(null);
-                }}
-                className="underline hover:text-cream"
-              >
-                değiştir
+          {view === "teklif" &&
+            (myBids.length === 0 ? (
+              <Empty text="Henüz zarf vermedin. Mühürlediğin her teklif burada durur." action="Salona git" onAction={() => go("salon")} />
+            ) : (
+              <>
+                {toOpen.length > 0 && (
+                  <>
+                    <h2 className="mb-4 font-display text-2xl text-stamp">Şimdi aç</h2>
+                    {lotGrid(toOpen)}
+                  </>
+                )}
+                {otherBids.length > 0 && (
+                  <>
+                    <h2 className={`mb-4 font-display text-2xl ${toOpen.length ? "mt-10" : ""}`}>Verdiğin zarflar</h2>
+                    {lotGrid(otherBids)}
+                  </>
+                )}
+              </>
+            ))}
+
+          {view === "satis" &&
+            (mySales.length === 0 ? (
+              <Empty text="Bu cüzdandan açılmış lot yok." action="Yeni lot ekle" onAction={() => go("yeni")} />
+            ) : (
+              lotGrid(mySales)
+            ))}
+
+          {view === "arsiv" &&
+            (doneDrops.length === 0 ? (
+              <Empty text="Henüz sonuçlanan lot yok." action="Salona git" onAction={() => go("salon")} />
+            ) : (
+              <div className="overflow-x-auto border-2 border-ink bg-sheet">
+                <table className="w-full min-w-[640px] text-left text-sm">
+                  <thead className="border-b-2 border-ink">
+                    <tr>
+                      {["Lot", "Parça", "Kondisyon", "Kazanan"].map((h) => (
+                        <th key={h} className="px-4 py-3 font-bold">
+                          {h}
+                        </th>
+                      ))}
+                      <th className="px-4 py-3 text-right font-bold">Çekiç fiyatı</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {doneDrops.map((d) => {
+                      const l = parseLot(d.title);
+                      const sold = d.highestBidder !== ZERO;
+                      return (
+                        <tr key={d.id.toString()} className="border-b border-rule last:border-0">
+                          <td className="px-4 py-3 font-mono">{d.id.toString()}</td>
+                          <td className="px-4 py-3">
+                            <span className="font-bold">{l.name}</span>
+                            {l.detail && <span className="block text-soft">{l.detail}</span>}
+                          </td>
+                          <td className="px-4 py-3 text-soft">{l.condition ?? "Belirtilmedi"}</td>
+                          <td className="px-4 py-3 font-mono text-xs">
+                            {sold ? `${short(d.highestBidder)}${same(d.highestBidder, me) ? " (sen)" : ""}` : "Teklif gelmedi"}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-bold">{sold ? `${mon(d.highestBid)} MON` : "Satılmadı"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+
+          {view === "gosteri" && (
+            <div className={`${PANEL} max-w-3xl`}>
+              <div className="flex flex-wrap items-center gap-5">
+                <label className="flex items-center gap-2 text-sm">
+                  Alıcı sayısı
+                  <select value={botCount} onChange={(e) => setBotCount(Number(e.target.value))} className={SELECT_SM}>
+                    {[4, 6, 8].map((n) => (
+                      <option key={n}>{n}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  Fiyat ölçeği
+                  <ScaleSelect scale={scale} on={changeScale} />
+                </label>
+                {botBal !== null && <span className="text-sm text-soft">Alıcılarda {mon(botBal, 2)} MON var</span>}
+              </div>
+              <button onClick={runRush} disabled={!["idle", "bitti"].includes(rush.phase)} className={`${BTN_INK} mt-4 w-full py-3.5`}>
+                Gösteriyi başlat
               </button>
-              <span>Sahip {short(owner ?? undefined)}</span>
-              <span title={RPC_URL}>
-                RPC {CUSTOM_RPC ? "özel" : "public (yoğun olabilir)"} · makbuz sorgusu {POLL_MS} ms
-              </span>
+              <p className="mt-2 text-sm text-soft">Alıcı cüzdanlarını hızlı cüzdanın fonlar. Yaklaşık bir dakika sürer.</p>
+              {storedBotsExist(mounted) && (
+                <button onClick={sweepBots} disabled={!!busy} className="mt-2 text-sm underline hover:text-stamp">
+                  {busy === "sweepBots" ? "Toplanıyor…" : "Alıcılardaki MON'u geri topla"}
+                </button>
+              )}
+
+              {rush.phase !== "idle" && (
+                <div className="mt-5 border-t border-rule pt-5 text-sm">
+                  {rush.msg && (
+                    <div className="mb-4 font-bold text-stamp" role="status">
+                      {rush.msg}
+                    </div>
+                  )}
+                  {rush.rows.length > 0 && (
+                    <div className="mb-4 grid gap-3 sm:grid-cols-3">
+                      <HeadStat label="Mühür bloğu" value={rushCommitBlocks.size ? [...rushCommitBlocks].map((b) => `#${b}`).join(" ") : "Bekliyor"} />
+                      <HeadStat label="Açılış bloğu" value={rushRevealBlocks.size ? [...rushRevealBlocks].map((b) => `#${b}`).join(" ") : "Bekliyor"} />
+                      <HeadStat label="Ortalama onay" value={rushMs.length ? `${Math.round(rushMs.reduce((a, b) => a + b, 0) / rushMs.length)} ms` : "Bekliyor"} />
+                    </div>
+                  )}
+                  {rush.phase === "bitti" && rush.winner && rush.winner !== ZERO && rush.winBid !== undefined && (
+                    <div className="mb-4 bg-felt px-4 py-3 text-paper">
+                      <b className="text-brass">Lot {rush.dropId?.toString()} satıldı.</b> {short(rush.winner)}, {mon(rush.winBid)} MON verdi. Satıcıya{" "}
+                      {mon(rush.winBid - feeOf(rush.winBid))}, Dropt&apos;a {mon(feeOf(rush.winBid))} MON geçti.
+                    </div>
+                  )}
+                  <div className="divide-y divide-rule">
+                    {rush.rows.map((r, i) => (
+                      <div key={i} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <span className="font-mono">{short(r.bot)}</span>
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono">
+                            {rush.phase === "mühür" || rush.phase === "bekle" || r.reveal.status === "bekliyor" ? "gizli" : `${mon(r.bid)} MON`}
+                          </span>
+                          <StepChip label="mühür" s={r.commit} />
+                          <StepChip label="açılış" s={r.reveal} />
+                          {rush.phase === "bitti" && same(rush.winner, r.bot) && <b className="text-stamp">kazandı</b>}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-            {isOwner && (
-              <button
-                onClick={withdraw}
-                disabled={busy === "withdraw" || treasury === 0n}
-                className="rounded-xl border border-accent/60 px-4 py-2 font-semibold text-accent hover:bg-accent/10 disabled:opacity-40"
-              >
-                {busy === "withdraw" ? "Çekiliyor…" : `Kasayı çek (${mon(treasury, 4)} MON)`}
-              </button>
-            )}
-          </footer>
-        )}
+          )}
+
+          {view === "cuzdan" && (
+            <div className="grid items-start gap-6 lg:grid-cols-2">
+              <section className={PANEL}>
+                <h2 className="text-lg font-bold">MetaMask</h2>
+                {account ? (
+                  <>
+                    <div className="mt-3 font-display text-4xl tabular-nums">{mmBal !== null ? `${mon(mmBal, 2)} MON` : "…"}</div>
+                    <a href={addrUrl(account)} target="_blank" rel="noreferrer" className="mt-2 inline-block font-mono text-sm underline hover:text-stamp">
+                      {short(account)}
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-1 text-soft">Her teklif için cüzdanın onay ister.</p>
+                    <button onClick={connect} className={`${BTN_INK} mt-4`}>
+                      MetaMask bağla
+                    </button>
+                  </>
+                )}
+              </section>
+              <section className={PANEL}>
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-lg font-bold">Hızlı cüzdan</h2>
+                  <button role="switch" aria-checked={fastMode} aria-label="Hızlı cüzdanı kullan" onClick={toggleFast} className="flex items-center gap-2 text-sm font-bold">
+                    {fastMode ? "Açık" : "Kapalı"}
+                    <span className={`relative h-7 w-12 rounded-full border-2 border-ink transition-colors ${fastMode ? "bg-brass" : "bg-sheet"}`}>
+                      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-ink transition-all ${fastMode ? "left-[22px]" : "left-0.5"}`} />
+                    </span>
+                  </button>
+                </div>
+                <p className="mt-1 text-soft">Onay penceresi açmadan mühürler. Anahtarı bu tarayıcıda durur, yalnızca testnet MON&apos;u koy.</p>
+                {burner && (
+                  <>
+                    <div className="mt-3 font-display text-4xl tabular-nums">{mon(burnerBal ?? 0n, 2)} MON</div>
+                    <button onClick={copyBurner} className="mt-2 text-sm underline hover:text-stamp">
+                      <span className="font-mono">{short(burner.address)}</span> adresini kopyala
+                    </button>
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <input value={topUp} onChange={(e) => setTopUp(e.target.value)} className={`${INPUT} max-w-20 text-right font-mono`} aria-label="Yüklenecek MON" />
+                      <button onClick={fundBurner} disabled={!!busy} className={BTN_INK}>
+                        {busy === "fund" ? "Yükleniyor…" : "MetaMask'tan yükle"}
+                      </button>
+                      <button onClick={sweepBurner} disabled={!!busy} className={BTN_LINE} title="Kalan bakiyeyi MetaMask'a geri gönder">
+                        {busy === "sweep" ? "Gönderiliyor…" : "Geri gönder"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </section>
+            </div>
+          )}
+
+          {view === "kayit" &&
+            (feed.length === 0 ? (
+              <Empty text="Henüz işlem yok. Mühürler, açılışlar ve satışlar buraya düşer." action="Salona git" onAction={() => go("salon")} />
+            ) : (
+              <div className="overflow-x-auto border-2 border-ink bg-sheet">
+                <table className="w-full min-w-[860px] text-left text-sm">
+                  <thead className="border-b-2 border-ink">
+                    <tr>
+                      {["Olay", "Lot", "Kim", "Tutar", "Onay", "Blok", "İşlem"].map((h, i) => (
+                        <th key={h} className={`px-3 py-3 font-bold ${i > 2 && i < 6 ? "text-right" : ""}`}>
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {feed.slice(0, 60).map((f) => (
+                      <tr key={f.hash} className="border-b border-rule last:border-0">
+                        <td className="whitespace-nowrap px-3 py-2.5 font-bold">
+                          {f.status === "pending" ? (
+                            <span className="font-normal text-soft">Bekliyor</span>
+                          ) : f.status === "reverted" ? (
+                            <span className="text-stamp">Reddedildi</span>
+                          ) : f.kind === "commit" ? (
+                            "Mühürlendi"
+                          ) : f.kind === "reveal" ? (
+                            `Zarf açıldı${f.leading ? ", lider" : ""}`
+                          ) : (
+                            <span className="text-stamp">Sonuçlandı</span>
+                          )}
+                        </td>
+                        <td className="max-w-[200px] truncate px-3 py-2.5">{dropTitle(f.dropId)}</td>
+                        <td className="whitespace-nowrap px-3 py-2.5 font-mono text-xs">
+                          {f.who === ZERO ? "kazanan yok" : short(f.who)} <span className="text-soft">({VIA_LABEL[f.via]})</span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">
+                          {f.kind === "commit"
+                            ? `gizli, teminat ${f.deposit !== undefined ? mon(f.deposit) : "…"}`
+                            : f.amount
+                              ? `${mon(f.amount)} MON`
+                              : f.kind === "settle"
+                                ? "teklifsiz"
+                                : "…"}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono">{f.ms !== undefined ? `${f.ms} ms` : ""}</td>
+                        <td className="px-3 py-2.5 text-right font-mono text-soft">{f.block !== undefined ? `#${f.block}` : ""}</td>
+                        <td className="px-3 py-2.5">
+                          <a href={txUrl(f.hash)} target="_blank" rel="noreferrer" className="font-mono text-xs underline hover:text-stamp">
+                            {f.hash.slice(0, 10)}…
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+
+          {view === "nasil" && (
+            <div className="grid items-start gap-6 lg:grid-cols-[1.4fr_1fr]">
+              <ol className={`${PANEL} space-y-6`}>
+                {RULES.map((r, i) => (
+                  <li key={r.title} className="flex gap-4">
+                    <span className="w-8 shrink-0 font-display text-4xl leading-none text-stamp">{i + 1}</span>
+                    <div>
+                      <h2 className="text-lg font-bold">{r.title}</h2>
+                      <p className="mt-1 text-soft">{r.body}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              <section className={PANEL}>
+                <h2 className="text-lg font-bold">Kontrat</h2>
+                {contract ? (
+                  <>
+                    <div className="mt-3 space-y-3">
+                      <div>
+                        <div className="text-xs text-soft">Adres</div>
+                        <a href={addrUrl(contract)} target="_blank" rel="noreferrer" className="break-all font-mono text-sm underline hover:text-stamp">
+                          {contract}
+                        </a>
+                      </div>
+                      <HeadStat label="Sahibi" value={owner ? short(owner) : "Okunuyor…"} />
+                      <HeadStat label="Dropt kasası (%5 pay)" value={`${mon(treasury, 4)} MON`} />
+                      <HeadStat label="Ağ bağlantısı" value={CUSTOM_RPC ? "Özel RPC" : "Herkese açık RPC"} />
+                    </div>
+                    <div className="mt-5 flex flex-wrap gap-2">
+                      {isOwner && (
+                        <button onClick={withdraw} disabled={busy === "withdraw" || treasury === 0n} className={BTN_INK}>
+                          {busy === "withdraw" ? "Çekiliyor…" : "Kasayı çek"}
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          localStorage.removeItem(LS.contract);
+                          setContract(null);
+                          go("salon");
+                        }}
+                        className={BTN_LINE}
+                      >
+                        Başka kontrat bağla
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="mt-1 text-soft">Henüz bağlı kontrat yok. Salon sayfasından bağlayabilirsin.</p>
+                )}
+              </section>
+            </div>
+          )}
+        </div>
       </main>
 
       {/* ═══ Bildirimler ═══ */}
-      <div className="fixed right-4 top-24 z-50 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col gap-2">
+      <div className="fixed bottom-4 right-4 z-50 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col gap-2" role="status">
         {toasts.map((t) => (
-          <div
-            key={t.id}
-            className={`rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-xl ${
-              t.kind === "ok" ? "border-accent/50 bg-[#2a1f15]/95" : t.kind === "err" ? "border-red-400/40 bg-[#2a1615]/95" : "border-line bg-card/95"
-            }`}
-          >
-            <div className={`text-sm font-bold ${t.kind === "ok" ? "text-accent" : t.kind === "err" ? "text-red-300" : "text-cream"}`}>{t.title}</div>
-            {t.body && <div className="mt-0.5 break-all text-xs text-muted">{t.body}</div>}
+          <div key={t.id} className={`border-2 px-4 py-3 ${t.kind === "err" ? "border-stamp bg-sheet text-ink" : "border-brass bg-felt-deep text-paper"}`}>
+            <div className={`text-sm font-bold ${t.kind === "err" ? "text-stamp" : t.kind === "ok" ? "text-brass" : ""}`}>{t.title}</div>
+            {t.body && <div className="mt-0.5 text-xs [overflow-wrap:anywhere]">{t.body}</div>}
           </div>
         ))}
       </div>
     </div>
   );
 }
+
+/* ════════════════════════════ Menü ve metinler ════════════════════════════ */
+
+const VIEWS = {
+  salon: {
+    menu: "Müzayede salonu",
+    title: "Tükenmiş parçalar, mühürlü teklifler",
+    lead: "Üretimi bitmiş kulaklıklar, saatler, kameralar. Teklifini zarfa koy; süre dolana kadar içini kimse göremez, biz bile.",
+  },
+  yeni: { menu: "Yeni lot ekle", title: "Yeni lot ekle", lead: "Elindeki parçayı tanıt, taban fiyatını koy. Gerisini zarflar belirler." },
+  arsiv: { menu: "Geçmiş satışlar", title: "Geçmiş satışlar", lead: "Çekicin indiği lotlar ve ödenen son fiyatlar." },
+  teklif: { menu: "Tekliflerim", title: "Tekliflerim", lead: "Mühürlediğin zarflar. Teklif süresi bitince buradan açman gerekir." },
+  satis: { menu: "Sattıklarım", title: "Sattıklarım", lead: "Bu cüzdanla müzayedeye çıkardığın lotlar." },
+  cuzdan: { menu: "Cüzdan", title: "Cüzdan", lead: "Teklif verirken hangi cüzdanı kullanacağını buradan seç." },
+  gosteri: {
+    menu: "Canlı gösteri",
+    title: "Canlı gösteri",
+    lead: "Ayrı cüzdanlar aynı lota aynı anda zarf verir, birlikte açar ve lot satılır. Monad'ın hızını göstermek için.",
+  },
+  kayit: { menu: "Zincir kaydı", title: "Zincir kaydı", lead: "Salondaki her hareket. Zarf kapalıyken yalnızca teminat görünür." },
+  nasil: { menu: "Kurallar ve kontrat", title: "Kurallar ve kontrat", lead: "Kapalı zarf müzayedesi nasıl işler, para nereye gider." },
+} as const;
+type View = keyof typeof VIEWS;
+const isView = (s: string): s is View => Object.prototype.hasOwnProperty.call(VIEWS, s);
+
+const MENU: { title: string; items: View[] }[] = [
+  { title: "Müzayede", items: ["salon", "arsiv"] },
+  { title: "Benim", items: ["teklif", "satis", "cuzdan"] },
+  { title: "Perde arkası", items: ["nasil", "kayit", "gosteri"] },
+];
+
+const RULES = [
+  {
+    title: "Teklifini mühürle",
+    body: "Tutarı yazarsın, tarayıcın onu gizli bir anahtarla mühürler. Zincire yalnızca mühür ve teminat gider. Teminat, teklifinden biraz fazladır ki tutar tahmin edilemesin.",
+  },
+  {
+    title: "Zarfını aç",
+    body: "Teklif süresi bitince zarfını aynı tarayıcıdan açarsın. Açmazsan teklifin sayılmaz, teminatını süre sonunda geri alırsın.",
+  },
+  { title: "En yüksek teklif kazanır", body: "Geçilen herkesin parası anında döner. Kazanan teklifin %95'i satıcıya, %5'i Dropt kasasına gider." },
+  {
+    title: "Teslimat taraflar arasında",
+    body: "Kontrat parayı dağıtır, parçanın kendisini taşımaz. Gönderim ve orijinallik kontrolü şimdilik satıcı ile alıcı arasındadır.",
+  },
+];
+
+const VIA_LABEL: Record<Via, string> = { metamask: "MetaMask", hızlı: "hızlı", bot: "gösteri", zincir: "zincir" };
+
+/* ════════════════════════════ Ortak stiller ════════════════════════════ */
+
+const BTN = "rounded-sm border-2 px-4 py-2.5 text-sm font-bold transition-colors disabled:opacity-50";
+const BTN_INK = `${BTN} border-ink bg-ink text-sheet hover:bg-felt`;
+const BTN_LINE = `${BTN} border-ink bg-sheet text-ink hover:bg-paper`;
+const BTN_BRASS = `${BTN} border-brass bg-brass text-ink hover:border-paper hover:bg-paper`;
+const BTN_STAMP = `${BTN} border-stamp bg-stamp text-sheet hover:border-ink hover:bg-ink`;
+const PANEL = "border-2 border-ink bg-sheet p-5 sm:p-6";
+const INPUT = "w-full rounded-sm border border-ink/60 bg-white px-3 py-2.5 text-ink placeholder:text-soft/80";
+const SELECT_SM = "rounded-sm border border-ink/60 bg-white px-2 py-1 text-ink";
 
 /* ════════════════════════════ Alt bileşenler ════════════════════════════ */
 
@@ -1786,15 +2013,17 @@ function storedBotsExist(mounted: boolean) {
   }
 }
 
-const PHASE_UI: Record<Phase, { label: string; badge: string; bar: string }> = {
-  commit: { label: "Mühür açık", badge: "bg-accent/15 text-accent", bar: "bg-accent" },
-  reveal: { label: "Zarflar açılıyor", badge: "bg-leaf/15 text-leaf", bar: "bg-leaf" },
-  settle: { label: "Sonuçlandırılabilir", badge: "bg-cream/15 text-cream", bar: "bg-cream" },
-  done: { label: "Sonuçlandı", badge: "bg-line text-muted", bar: "bg-line" },
+const PHASE_LABEL: Record<Phase, string> = {
+  commit: "Teklife açık",
+  reveal: "Zarflar açılıyor",
+  settle: "Çekiç bekliyor",
+  done: "Kapandı",
 };
 
-function DropCard({
+/** Katalog sayfasından bir lot. `big`: kürsüdeki lot. */
+function LotCard({
   d,
+  big,
   chainNow,
   ready,
   mine,
@@ -1811,6 +2040,7 @@ function DropCard({
   me,
 }: {
   d: Drop;
+  big: boolean;
   chainNow: number;
   ready: boolean;
   mine?: Mine;
@@ -1826,176 +2056,173 @@ function DropCard({
   onReclaim: () => void;
   me: Address | null;
 }) {
+  const lot = parseLot(d.title);
   const phase = ready ? phaseOf(d, chainNow) : d.settled ? "done" : "commit";
-  const ui = PHASE_UI[phase];
-  const commitEnd = Number(d.commitEndTime);
-  const revealEnd = Number(d.revealEndTime);
-  const left = phase === "commit" ? commitEnd - chainNow : phase === "reveal" ? revealEnd - chainNow : 0;
-  const total = revealEnd - commitEnd; // hazır ihalelerde mühür ve açılış süreleri eşit
-  const pct = phase === "commit" || phase === "reveal" ? Math.max(0, Math.min(100, (left / Math.max(total, left, 1)) * 100)) : 0;
+  const left = phase === "commit" ? Number(d.commitEndTime) - chainNow : phase === "reveal" ? Number(d.revealEndTime) - chainNow : 0;
   const hasBid = d.highestBidder !== ZERO;
   const iCommitted = !!mine?.committed || !!sealed;
   const iRevealed = !!mine?.revealed;
   const iWon = !!me && hasBid && d.highestBidder.toLowerCase() === me.toLowerCase();
   const fee = feeOf(d.highestBid);
   const defaultBid = monNum(Number(formatEther((d.minPrice * 12n) / 10n)), 4).replace(/\./g, "");
+  const note = "border-l-4 px-3 py-2.5 text-sm";
+
+  const reclaimBtn = mine && mine.deposit > 0n && !mine.revealed && (
+    <button onClick={onReclaim} disabled={!!pending} className={`${BTN_LINE} w-full`}>
+      {pending === "reclaim" ? "Geri alınıyor…" : `Teminatını geri al (${mon(mine.deposit)} MON)`}
+    </button>
+  );
 
   return (
-    <div className={`relative flex flex-col overflow-hidden rounded-2xl bg-card p-5 ${phase === "done" ? "opacity-60" : ""}`}>
-      <div className="flex items-start justify-between gap-2">
-        <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${ui.badge}`}>{ui.label}</span>
-        <span className="font-mono text-xs text-muted">#{d.id.toString()}</span>
-      </div>
-      <h3 className="mt-3 line-clamp-2 min-h-[3rem] text-lg font-bold leading-snug">{d.title}</h3>
-
-      <div className="mt-2">
-        {phase === "commit" ? (
-          <>
-            <div className="text-xs text-muted">Lider teklif</div>
-            <div className="font-display text-4xl font-extrabold tracking-tight">🔒 gizli</div>
-          </>
-        ) : phase === "done" ? (
-          <>
-            <div className="text-xs text-muted">{hasBid ? `Kazanan ${short(d.highestBidder)}${iWon ? " (sen)" : ""}` : "Teklif gelmedi"}</div>
-            <div className="font-display text-4xl font-extrabold tabular-nums tracking-tight">
-              {hasBid ? mon(d.highestBid) : "—"}
-              {hasBid && <span className="ml-1.5 text-base font-bold text-muted">MON</span>}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="text-xs text-muted">{hasBid ? `Lider ${short(d.highestBidder)}${iWon ? " (sen)" : ""}` : "Henüz açılan zarf yok"}</div>
-            <div className="font-display text-4xl font-extrabold tabular-nums tracking-tight">
-              {hasBid ? mon(d.highestBid) : "—"}
-              {hasBid && <span className="ml-1.5 text-base font-bold text-muted">MON</span>}
-            </div>
-          </>
-        )}
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line/60">
-          <div className={`h-full ${ui.bar} transition-[width] duration-200`} style={{ width: `${pct}%` }} />
-        </div>
-        <div className="mt-2 flex justify-between text-xs text-muted">
-          <span>taban {mon(d.minPrice)} MON</span>
-          <span>
-            {commits} mühür · {reveals} açık
-          </span>
-        </div>
-        <div className="mt-1 text-xs text-muted">
-          {phase === "commit"
-            ? `Mühür ${clock(left)} sonra kapanır`
-            : phase === "reveal"
-              ? `Zarf açma ${clock(left)} sonra biter`
-              : phase === "settle"
-                ? "Süre doldu — herkes sonuçlandırabilir"
-                : hasBid
-                  ? `İşletmeye %95 ${mon(d.highestBid - fee)} · Dropt'a %5 ${mon(fee)}`
-                  : "Satıcıya ödeme yapılmadı"}
-        </div>
-      </div>
-
-      {/* Eylemler */}
-      <div className="mt-4">
-        {phase === "commit" &&
-          (iCommitted ? (
-            <div className="rounded-xl border border-accent/40 bg-accent/10 px-3 py-3 text-sm">
-              <div className="font-bold text-accent">Teklifiniz kriptografik olarak mühürlendi — kimse göremez</div>
-              {sealed && (
-                <div className="mt-1 text-xs text-muted">
-                  Teklifin {mon(BigInt(sealed.amount))} MON (sadece bu tarayıcıda) · teminat {mon(BigInt(sealed.deposit))}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="flex gap-2">
-              <input
-                value={bid ?? defaultBid}
-                onChange={(e) => onBid(e.target.value)}
-                className="w-28 rounded-xl border border-line bg-bg px-3 py-2 text-right font-mono text-sm outline-none focus:border-accent"
-                aria-label="Teklif (MON)"
-              />
-              <button
-                onClick={onCommit}
-                disabled={!!pending}
-                className={`flex-1 rounded-xl bg-accent px-3 py-3 text-sm font-extrabold text-bg transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60 ${pending ? "animate-pulse" : ""}`}
-              >
-                {pending ? "Mühürleniyor…" : "Mühürlü Teklif Ver (Commit)"}
-              </button>
-            </div>
-          ))}
-
-        {phase === "reveal" &&
-          (iRevealed ? (
-            <div className={`rounded-xl px-3 py-3 text-sm ${iWon ? "bg-leaf/15 text-leaf" : "bg-line/50 text-muted"}`}>
-              <b>{iWon ? "Zarfın açıldı — şu an lidersin" : "Zarfın açıldı — geçildin, teminatın iade edildi"}</b>
-            </div>
-          ) : sealed ? (
-            <button
-              onClick={onReveal}
-              disabled={!!pending}
-              className={`w-full rounded-xl bg-leaf px-3 py-3.5 text-base font-extrabold text-bg transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60 ${pending ? "animate-pulse" : ""}`}
-            >
-              {pending ? "Açılıyor…" : `Zarfı Aç (Reveal) · ${mon(BigInt(sealed.amount))} MON`}
-            </button>
-          ) : mine?.committed ? (
-            <div className="rounded-xl bg-red-500/10 px-3 py-3 text-xs text-red-200">Mührün var ama gizli anahtar bu tarayıcıda değil. Mührü verdiğin tarayıcıdan aç.</div>
-          ) : (
-            <div className="rounded-xl bg-line/50 px-3 py-3 text-center text-sm text-muted">Mühür süresi doldu · zarflar açılıyor</div>
-          ))}
-
-        {phase === "settle" && (
-          <div className="space-y-2">
-            <button
-              onClick={onSettle}
-              disabled={!!pending}
-              className={`w-full rounded-xl bg-cream px-3 py-3.5 text-sm font-extrabold text-bg transition hover:brightness-95 active:scale-[0.98] disabled:opacity-60 ${pending ? "animate-pulse" : ""}`}
-            >
-              {pending === "settle" ? "Sonuçlandırılıyor…" : "İhaleyi Sonuçlandır (%95 Satıcı / %5 Dropt)"}
-            </button>
-            {mine && mine.deposit > 0n && !mine.revealed && (
-              <button onClick={onReclaim} disabled={!!pending} className="w-full text-xs text-muted underline hover:text-cream">
-                Açılmamış zarfının teminatını geri al ({mon(mine.deposit)} MON)
-              </button>
-            )}
-          </div>
-        )}
-
+    <article className={`relative flex flex-col border-2 border-ink bg-sheet ${big ? "lg:flex-row" : ""}`}>
+      <div
+        className={`relative flex items-center justify-center ${
+          big ? "bg-felt py-8 text-brass [--color-sheet:var(--color-felt)] lg:w-2/5" : "border-b border-rule bg-paper/60 py-5"
+        }`}
+      >
+        <Engraving category={lot.category} className={big ? "h-44 w-44 lg:h-64 lg:w-64" : "h-28 w-28"} />
+        <span className={`absolute left-0 top-0 px-3 py-1.5 font-mono text-sm font-bold ${big ? "bg-brass text-ink" : "bg-ink text-paper"}`}>Lot {d.id.toString()}</span>
         {phase === "done" && (
-          <div className="space-y-2">
-            <div className="rounded-xl bg-line/50 px-3 py-3 text-center text-sm text-muted">
-              {iWon ? "Kazandın! Ürün senin." : iCommitted ? "Kazanamadın — teminatın iade edildi." : "İhale bitti"}
-            </div>
-            {mine && mine.deposit > 0n && !mine.revealed && (
-              <button onClick={onReclaim} disabled={!!pending} className="w-full text-xs text-muted underline hover:text-cream">
-                Açılmamış zarfının teminatını geri al ({mon(mine.deposit)} MON)
-              </button>
-            )}
-          </div>
+          <span className="absolute -rotate-12 border-4 border-stamp bg-sheet/85 px-4 py-1 font-display text-2xl text-stamp">{hasBid ? "Satıldı" : "Satılmadı"}</span>
         )}
       </div>
 
-      <div className="mt-2 flex items-center justify-between text-xs text-muted">
-        <span>
-          Satıcı{" "}
-          <a href={addrUrl(d.seller)} target="_blank" rel="noreferrer" className="font-mono hover:text-cream">
-            {short(d.seller)}
-          </a>
-        </span>
+      <div className={`flex min-w-0 flex-1 flex-col ${big ? "p-5 sm:p-8" : "p-4"}`}>
+        <div className="flex items-baseline justify-between gap-3 text-sm">
+          <span className={phase === "commit" ? "font-bold" : phase === "done" ? "text-soft" : "font-bold text-stamp"}>{PHASE_LABEL[phase]}</span>
+          {(phase === "commit" || phase === "reveal") && (
+            <span className={`font-mono font-bold tabular-nums ${left < 10 ? "text-stamp" : ""} ${big ? "text-3xl" : "text-lg"}`}>{ready ? clock(left) : "…"}</span>
+          )}
+        </div>
+        <h3 className={`mt-2 font-display leading-tight [overflow-wrap:anywhere] ${big ? "text-3xl sm:text-4xl" : "text-2xl"}`}>{lot.name}</h3>
+        <p className="mt-1 text-sm text-soft [overflow-wrap:anywhere]">{lot.detail}</p>
+
+        <dl className="mb-4 mt-4 space-y-1 border-t border-rule pt-3 text-sm">
+          {lot.condition && <Row k="Kondisyon" v={lot.condition} />}
+          <Row k="Taban fiyat" v={`${mon(d.minPrice)} MON`} />
+          {phase === "commit" ? (
+            <Row k="Teklifler" v="Zarfta, gizli" />
+          ) : (
+            <Row k={phase === "done" ? "Çekiç fiyatı" : "En yüksek"} v={hasBid ? `${mon(d.highestBid)} MON` : phase === "done" ? "Yok" : "Açılan zarf yok"} strong />
+          )}
+          {phase !== "commit" && hasBid && <Row k={phase === "done" ? "Kazanan" : "Önde"} v={iWon ? "Sen" : short(d.highestBidder)} />}
+          {phase !== "done" && commits > 0 && <Row k="Son görülen zarf" v={phase === "commit" ? `${commits}` : `${reveals} / ${commits} açıldı`} />}
+          {phase === "done" && hasBid && <Row k="Satıcıya / Dropt'a" v={`${mon(d.highestBid - fee)} / ${mon(fee)}`} />}
+          <div className="flex justify-between gap-3">
+            <dt className="text-soft">Satıcı</dt>
+            <dd>
+              <a href={addrUrl(d.seller)} target="_blank" rel="noreferrer" className="font-mono underline hover:text-stamp">
+                {short(d.seller)}
+              </a>
+            </dd>
+          </div>
+        </dl>
+
+        {/* Eylemler */}
+        <div className="mt-auto space-y-2">
+          {phase === "commit" &&
+            (pending !== "commit" && iCommitted ? (
+              <div className={`${note} border-brass bg-paper/70`}>
+                <b>Zarfın mühürlendi.</b>
+                {sealed && (
+                  <span className="block text-soft">
+                    Teklifin {mon(BigInt(sealed.amount))} MON, teminat {mon(BigInt(sealed.deposit))} MON. Süre bitince zarfını açmayı unutma.
+                  </span>
+                )}
+              </div>
+            ) : (
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onCommit();
+                }}
+              >
+                <input
+                  value={bid ?? defaultBid}
+                  onChange={(e) => onBid(e.target.value)}
+                  inputMode="decimal"
+                  className={`${INPUT} min-w-0 flex-1 text-right font-mono`}
+                  aria-label="Teklifin (MON)"
+                />
+                <button type="submit" disabled={!!pending} className={`${big ? BTN_STAMP : BTN_INK} shrink-0`}>
+                  {pending ? "Mühürleniyor…" : "Teklifi mühürle"}
+                </button>
+              </form>
+            ))}
+
+          {phase === "reveal" &&
+            (iRevealed ? (
+              <div className={`${note} ${iWon ? "border-brass bg-felt text-paper" : "border-rule bg-paper/70"}`}>
+                {iWon ? "Zarfın açıldı, şu an öndesin." : "Zarfın açıldı ama geçildin. Teminatın iade edildi."}
+              </div>
+            ) : sealed ? (
+              <button onClick={onReveal} disabled={!!pending} className={`${BTN_STAMP} w-full py-3`}>
+                {pending ? "Açılıyor…" : `Zarfımı aç: ${mon(BigInt(sealed.amount))} MON`}
+              </button>
+            ) : mine?.committed ? (
+              <div className={`${note} border-stamp bg-paper/70`}>Zarfın var ama anahtarı bu tarayıcıda değil. Teklifi verdiğin tarayıcıdan aç.</div>
+            ) : (
+              <div className={`${note} border-rule bg-paper/70`}>Teklif süresi doldu, zarflar açılıyor.</div>
+            ))}
+
+          {phase === "settle" && (
+            <>
+              <button onClick={onSettle} disabled={!!pending} className={`${BTN_INK} w-full`}>
+                {pending === "settle" ? "Sonuçlanıyor…" : "Çekici indir"}
+              </button>
+              {reclaimBtn}
+            </>
+          )}
+
+          {phase === "done" && (
+            <>
+              {iWon ? (
+                <div className={`${note} border-brass bg-felt font-bold text-paper`}>Kazandın. Parça senin.</div>
+              ) : (
+                iCommitted && (
+                  <div className={`${note} border-rule bg-paper/70`}>{mine && mine.deposit > 0n ? "Zarfını açmadın, teklifin sayılmadı." : "Bu lotu kazanamadın."}</div>
+                )
+              )}
+              {reclaimBtn}
+            </>
+          )}
+        </div>
       </div>
+    </article>
+  );
+}
+
+function Row({ k, v, strong }: { k: string; v: string; strong?: boolean }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="text-soft">{k}</dt>
+      <dd className={`text-right font-mono tabular-nums ${strong ? "text-base font-bold" : ""}`}>{v}</dd>
+    </div>
+  );
+}
+
+function Empty({ art, text, action, onAction }: { art?: Category; text: string; action: string; onAction: () => void }) {
+  return (
+    <div className="flex flex-col items-center border-2 border-dashed border-ink/50 px-6 py-12 text-center">
+      {art && <Engraving category={art} className="mb-5 h-40 w-40 text-felt" />}
+      <p className="max-w-md text-lg">{text}</p>
+      <button onClick={onAction} className={`${BTN_INK} mt-5`}>
+        {action}
+      </button>
     </div>
   );
 }
 
 function StepChip({ label, s }: { label: string; s: Step }) {
   const cls =
-    s.status === "tamam"
-      ? "bg-leaf/20 text-leaf"
-      : s.status === "gönderildi"
-        ? "bg-accent/20 text-accent"
-        : s.status === "bekliyor"
-          ? "bg-line text-muted"
-          : "bg-red-500/20 text-red-300";
-  const body = s.status === "tamam" && s.ms !== undefined ? `${label} ${s.ms}ms` : s.status === "bekliyor" ? label : `${label} ${s.status}`;
-  const chip = <span className={`rounded px-1.5 py-0.5 text-[11px] font-bold tabular-nums ${cls}`} title={s.note}>{body}</span>;
+    s.status === "tamam" ? "bg-felt text-paper" : s.status === "gönderildi" ? "bg-brass text-ink" : s.status === "bekliyor" ? "bg-paper text-soft" : "bg-stamp text-sheet";
+  const text = s.status === "tamam" && s.ms !== undefined ? `${label} ${s.ms} ms` : s.status === "bekliyor" ? label : `${label} ${s.status}`;
+  const chip = (
+    <span className={`rounded-sm px-1.5 py-0.5 text-xs font-bold tabular-nums ${cls}`} title={s.note}>
+      {text}
+    </span>
+  );
   return s.hash ? (
     <a href={txUrl(s.hash)} target="_blank" rel="noreferrer">
       {chip}
@@ -2005,71 +2232,52 @@ function StepChip({ label, s }: { label: string; s: Step }) {
   );
 }
 
-function ViaChip({ via }: { via: Via }) {
-  const label: Record<Via, string> = { metamask: "MetaMask", hızlı: "hızlı", bot: "hücum", zincir: "zincir" };
-  return <span className="ml-1 rounded bg-line/70 px-1.5 py-0.5 font-sans text-[10px] text-muted">{label[via]}</span>;
-}
-
-function HeadStat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function HeadStat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <div className="text-xs text-muted">{label}</div>
-      <div className="text-base font-bold tabular-nums">{value}</div>
-      {sub && <div className="text-[11px] text-muted">{sub}</div>}
+      <div className="text-xs text-soft">{label}</div>
+      <div className="font-bold tabular-nums">{value}</div>
     </div>
   );
 }
 
-function Chip({ children }: { children: React.ReactNode }) {
-  return <span className="rounded-full border border-line px-3 py-1">{children}</span>;
-}
-
-function PresetButton({
-  tone,
-  title,
-  line,
-  hint,
-  busy,
-  disabled,
-  onClick,
-}: {
-  tone: "leaf" | "accent";
-  title: string;
-  line: string;
-  hint: string;
-  busy: boolean;
-  disabled: boolean;
-  onClick: () => void;
-}) {
+function Labeled({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className={`rounded-xl border bg-bg/50 p-4 text-left transition disabled:opacity-50 ${
-        tone === "leaf" ? "border-leaf/30 hover:border-leaf" : "border-accent/30 hover:border-accent"
-      }`}
-    >
-      <div className={`font-bold ${tone === "leaf" ? "text-leaf" : "text-accent"}`}>{busy ? "Açılıyor…" : `${title} aç`}</div>
-      <div className="mt-1 font-mono text-xs">{line}</div>
-      <div className="mt-1 text-xs text-muted">{hint}</div>
-    </button>
-  );
-}
-
-function Field({ label, v, on }: { label: string; v: string; on: (v: string) => void }) {
-  return (
-    <label className="flex flex-col text-[11px] text-muted">
-      {label}
-      <input value={v} onChange={(e) => on(e.target.value)} className="rounded-lg border border-line bg-bg px-2 py-1.5 font-mono text-sm text-cream outline-none focus:border-accent" />
+    <label className="block text-sm font-bold">
+      <span className="mb-1.5 block">{label}</span>
+      <span className="block font-normal">{children}</span>
     </label>
   );
 }
 
-function Mini({ label, value, cls }: { label: string; value: string; cls: string }) {
+const DURATIONS: [string, string][] = [
+  ["30", "30 saniye"],
+  ["120", "2 dakika"],
+  ["600", "10 dakika"],
+  ["3600", "1 saat"],
+  ["86400", "1 gün"],
+  ["259200", "3 gün"],
+];
+function DurationSelect({ v, on }: { v: string; on: (v: string) => void }) {
   return (
-    <div className="rounded-lg bg-card py-2">
-      <div className={`text-lg font-extrabold ${cls}`}>{value}</div>
-      <div className="text-[11px] text-muted">{label}</div>
-    </div>
+    <select className={INPUT} value={v} onChange={(e) => on(e.target.value)}>
+      {DURATIONS.map(([s, l]) => (
+        <option key={s} value={s}>
+          {l}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function ScaleSelect({ scale, on }: { scale: number; on: (v: number) => void }) {
+  return (
+    <select value={scale} onChange={(e) => on(Number(e.target.value))} className={SELECT_SM}>
+      {SCALES.map((s) => (
+        <option key={s} value={s}>
+          {s}×
+        </option>
+      ))}
+    </select>
   );
 }
