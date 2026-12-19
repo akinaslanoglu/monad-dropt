@@ -462,8 +462,8 @@ export default function Page() {
     category: "Kulaklık",
     condition: "Kutusu açılmamış",
     min: "0,05",
-    commit: "600",
-    reveal: "600",
+    commit: "15",
+    reveal: "15",
   });
 
   const [view, setView] = useState<View>("salon");
@@ -909,8 +909,8 @@ export default function Page() {
     const items = Array.from({ length: 4 }, (_, i) => ({
       title: lotTitle(SAMPLES[(start + i) % SAMPLES.length]),
       min: toWei(SAMPLE_MIN * scale),
-      commit: 30n,
-      reveal: 30n,
+      commit: 15n,
+      reveal: 15n,
     }));
     if (await createDrops(items, "market")) go("salon");
   };
@@ -1192,10 +1192,10 @@ export default function Page() {
         await s.done;
       }
 
-      // 1) Satıcı 20+20 sn'lik kapalı zarf ihalesi açar
+      // 1) Satıcı 15+15 sn'lik kapalı zarf ihalesi açar
       setRush((r) => ({ ...r, msg: "Satıcı lotu kürsüye çıkarıyor…" }));
       const title = lotTitle(SAMPLES[Math.floor(Math.random() * SAMPLES.length)]);
-      const { ids } = await sendCreates(local, [{ title, min, commit: 20n, reveal: 20n }]);
+      const { ids } = await sendCreates(local, [{ title, min, commit: 15n, reveal: 15n }]);
       const dropId = ids[0];
       if (!dropId) throw new Error("İhale açılamadı");
       const drop = (await publicClient.readContract({ address: contract, abi: SEALED_ABI, functionName: "drops", args: [dropId] })) as readonly unknown[];
@@ -1803,7 +1803,7 @@ export default function Page() {
             </div>
             <div className={PANEL}>
               <h2 className="font-bold">Salonu örnek lotlarla doldur</h2>
-              <p className="mt-1 text-sm text-soft">Koleksiyoncuların aradığı modellerden dört lot açar, teklif süresi 30 saniye. Parçalar temsilidir.</p>
+              <p className="mt-1 text-sm text-soft">Koleksiyoncuların aradığı modellerden dört lot açar, teklif ve açılış süresi 15'er saniye. Parçalar temsilidir.</p>
               <button onClick={fillMarket} disabled={!!busy} className={`${BTN_LINE} mt-3 w-full`}>
                 {busy === "market" ? "Lotlar açılıyor…" : "Dört örnek lot aç"}
               </button>
@@ -2301,6 +2301,7 @@ function Labeled({ label, children }: { label: string; children: React.ReactNode
 }
 
 const DURATIONS: [string, string][] = [
+  ["15", "15 saniye"],
   ["30", "30 saniye"],
   ["120", "2 dakika"],
   ["600", "10 dakika"],
