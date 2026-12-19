@@ -71,3 +71,8 @@ Hazırlık: kontratı yayınla, Hızlı Cüzdan'ı aç ve ~2 MON yükle (0.1× �
 - **Gas limit üzerinden ücret:** Monad gas limit'i ücretlendirir; gas tahmin edilip dar verilir.
 - **Ödeme güvenliği:** İadeler 50k gas sınırıyla gönderilir; başarısız olursa `pendingWithdrawals`'a yazılır
   (kötü niyetli bir alıcı başkasının açılışını ya da sonuçlandırmayı kilitleyemez).
+
+## Ekip
+
+- Akın Aslanoğlu — [@akinaslanoglu](https://github.com/akinaslanoglu)
+- Mustafa Ateş — [@Atomusti](https://github.com/Atomusti)
