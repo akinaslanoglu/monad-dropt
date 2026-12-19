@@ -217,8 +217,12 @@ function humanError(e: unknown): string {
     } catch {}
   }
   const msg = e instanceof BaseError ? `${e.shortMessage} ${e.details ?? ""}` : e instanceof Error ? e.message : String(e);
+  if (/rate limit|exceeds defined limit|too many requests|\b429\b/i.test(msg)) return "Ağ şu an çok yoğun, birkaç saniye sonra tekrar dene";
+  if (/already pending|-32002/i.test(msg)) return "MetaMask'te bekleyen bir istek var: MetaMask penceresini açıp onu tamamla ya da reddet";
+  if (/insufficient (funds|balance)/i.test(msg)) return "Bakiye yetersiz (teminat + ağ ücreti)";
   if (/nonce/i.test(msg)) return "İşlem sırası (nonce) çakıştı — tekrar dene";
-  if (/insufficient funds/i.test(msg)) return "Bakiye yetersiz (teminat + gas)";
+  if (/failed to fetch|network ?error|fetch failed|timed? ?out|took too long/i.test(msg)) return "Ağa ulaşılamadı, bağlantını kontrol edip tekrar dene";
+  if (/chain ?id|does not match the target chain|chain mismatch/i.test(msg)) return "MetaMask başka bir ağda: Monad Testnet'e geç";
   return e instanceof BaseError ? e.shortMessage : msg;
 }
 
@@ -234,6 +238,8 @@ function isUserRejected(e: unknown): boolean {
 
 function errorDetail(e: unknown): string {
   const base = humanError(e);
+  const raw = e instanceof BaseError ? e.shortMessage : e instanceof Error ? e.message : String(e);
+  if (base !== raw) return base; // zaten Türkçe ve anlaşılır
   if (e instanceof BaseError) {
     const extra = [e.details, e.walk()?.message].filter((x): x is string => !!x && !base.includes(x));
     return extra.length ? `${base} — ${extra[0].slice(0, 220)}` : base;
@@ -534,6 +540,13 @@ export default function Page() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "err" ? 6500 : 5500);
   }, []);
 
+  /** Hata bildirimi: MetaMask'te vazgeçme sakin bilgi notu, gerçek hata kırmızı not. */
+  const fail = (title: string, e: unknown, cancelledTitle: string) => {
+    if (isUserRejected(e)) return toast("info", cancelledTitle, CANCELLED_BODY);
+    console.warn(`${title}:`, e);
+    toast("err", title, errorDetail(e));
+  };
+
   /* ─── Feed ─── */
   const upsertFeed = useCallback((hash: Hash, patch: Partial<FeedItem>, via: Via) => {
     setFeed((prev) => {
@@ -587,6 +600,18 @@ export default function Page() {
     setMenuOpen(false);
     window.location.hash = v;
   };
+
+  /* ─── Güvenlik ağı: hiçbir yerde yakalanmamış bir hata kalırsa ham ekran yerine not göster ─── */
+  useEffect(() => {
+    const onRejection = (ev: PromiseRejectionEvent) => {
+      ev.preventDefault();
+      if (isUserRejected(ev.reason)) return toast("info", "İşlem yapılmadı", CANCELLED_BODY);
+      console.warn("Yakalanmamış hata:", ev.reason);
+      toast("err", "Bir şeyler ters gitti", errorDetail(ev.reason));
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => window.removeEventListener("unhandledrejection", onRejection);
+  }, [toast]);
 
   /* ─── Zincir saati senkronu (geri sayımlar zincirle aynı aksın) ─── */
   useEffect(() => {
@@ -766,17 +791,24 @@ export default function Page() {
   const chainNowSec = () => (Date.now() + offsetRef.current) / 1000;
   const wrongChain = !!account && walletChainId !== null && walletChainId !== CHAIN.id;
 
-  const switchChain = async () => {
+  const switchChain = async (quiet = false) => {
     const w = walletRef.current;
-    if (!w) return;
+    if (!w) return false;
     try {
       await w.switchChain({ id: CHAIN.id });
-    } catch {
+      return true;
+    } catch (e) {
+      if (isUserRejected(e)) {
+        if (!quiet) toast("info", "Ağ değiştirilmedi", "MetaMask'te iptal ettin. İşlem yapmak için Monad Testnet'e geçmen gerekiyor.");
+        return false;
+      }
       try {
         await w.addChain({ chain: CHAIN });
         await w.switchChain({ id: CHAIN.id });
-      } catch (e) {
-        toast("err", "Monad Testnet eklenemedi", humanError(e));
+        return true;
+      } catch (e2) {
+        fail("Monad Testnet eklenemedi", e2, "Monad Testnet eklenmedi");
+        return false;
       }
     }
   };
@@ -791,7 +823,7 @@ export default function Page() {
       setAccount(a);
       await switchChain();
     } catch (e) {
-      toast("err", "Bağlanılamadı", humanError(e));
+      fail("Bağlanılamadı", e, "MetaMask bağlanmadı");
     }
   };
 
@@ -827,7 +859,8 @@ export default function Page() {
     if (!w) throw new Error("Cüzdan bağlı değil");
     const id = await w.getChainId();
     if (id !== CHAIN.id) {
-      await switchChain();
+      // Ağ değişimini reddederse bu bir vazgeçmedir: çağıran "iptal edildi" notu gösterir
+      if (!(await switchChain(true))) throw Object.assign(new Error("User rejected the chain switch"), { code: 4001 });
       const id2 = await w.getChainId();
       if (id2 !== CHAIN.id) throw new Error(`MetaMask şu an chain ${id2} üzerinde; Monad Testnet'e (10143) geç.`);
     }
@@ -873,11 +906,7 @@ export default function Page() {
       setContract(receipt.contractAddress);
       toast("ok", `Mühürlü ihale kontratı yayında • ${ms}ms`, receipt.contractAddress);
     } catch (e) {
-      if (isUserRejected(e)) toast("info", "Kontrat yayınlanmadı", CANCELLED_BODY);
-      else {
-        console.warn("Deploy hatası:", e);
-        toast("err", "Deploy başarısız", errorDetail(e));
-      }
+      fail("Deploy başarısız", e, "Kontrat yayınlanmadı");
     } finally {
       setBusy(null);
     }
@@ -943,11 +972,7 @@ export default function Page() {
       refresh();
       return true;
     } catch (e) {
-      if (isUserRejected(e)) toast("info", "Lot açılmadı", CANCELLED_BODY);
-      else {
-        console.warn("İhale hatası:", e);
-        toast("err", "Lot açılamadı", errorDetail(e));
-      }
+      fail("Lot açılamadı", e, "Lot açılmadı");
       return false;
     } finally {
       setBusy(null);
@@ -1026,11 +1051,7 @@ export default function Page() {
     } catch (e) {
       const m = humanError(e);
       if (!/zaten mühürlü/.test(m)) localStorage.removeItem(secretKey(contract, d.id, me));
-      if (isUserRejected(e)) toast("info", "Teklif verilmedi", CANCELLED_BODY);
-      else {
-        console.warn("Mühür hatası:", e);
-        toast("err", "Teklif yapılamadı", errorDetail(e));
-      }
+      fail("Teklif yapılamadı", e, "Teklif verilmedi");
     } finally {
       markPending(d, null);
     }
@@ -1063,11 +1084,7 @@ export default function Page() {
       );
       refresh();
     } catch (e) {
-      if (isUserRejected(e)) toast("info", "Zarf açılmadı", CANCELLED_BODY);
-      else {
-        console.warn("Reveal hatası:", e);
-        toast("err", "Zarf açılamadı", errorDetail(e));
-      }
+      fail("Zarf açılamadı", e, "Zarf açılmadı");
     } finally {
       markPending(d, null);
     }
@@ -1095,11 +1112,7 @@ export default function Page() {
       );
       refresh();
     } catch (e) {
-      if (isUserRejected(e)) toast("info", "Çekiç indirilmedi", CANCELLED_BODY);
-      else {
-        console.warn("Settle hatası:", e);
-        toast("err", "Sonuçlandırılamadı", errorDetail(e));
-      }
+      fail("Sonuçlandırılamadı", e, "Çekiç indirilmedi");
     } finally {
       markPending(d, null);
     }
@@ -1116,7 +1129,7 @@ export default function Page() {
       toast("ok", `Teminat geri alındı • ${ms}ms`);
       refresh();
     } catch (e) {
-      toast("err", "Geri alınamadı", errorDetail(e));
+      fail("Teminat geri alınamadı", e, "Teminat geri alınmadı");
     } finally {
       markPending(d, null);
     }
@@ -1135,7 +1148,7 @@ export default function Page() {
       setStuck(0n);
       refresh();
     } catch (e) {
-      toast("err", "Ödeme çekilemedi", errorDetail(e));
+      fail("Ödeme çekilemedi", e, "Ödeme çekilmedi");
     } finally {
       setBusy(null);
     }
@@ -1152,7 +1165,7 @@ export default function Page() {
       toast("ok", `Kasa çekildi • ${ms}ms`, `${mon(treasury, 5)} MON → ${short(account!)}`);
       refresh();
     } catch (e) {
-      toast("err", "Çekilemedi", humanError(e));
+      fail("Kasa çekilemedi", e, "Kasa çekilmedi");
     } finally {
       setBusy(null);
     }
@@ -1187,11 +1200,7 @@ export default function Page() {
       toast("ok", `Hızlı cüzdan yüklendi • ${ms}ms`, `${topUp} MON → ${short(b.address)}`);
       refresh();
     } catch (e) {
-      if (isUserRejected(e)) toast("info", "Yükleme yapılmadı", CANCELLED_BODY);
-      else {
-        console.warn("Yükleme hatası:", e);
-        toast("err", "Yükleme başarısız", errorDetail(e));
-      }
+      fail("Yükleme başarısız", e, "Yükleme yapılmadı");
     } finally {
       setBusy(null);
     }
@@ -1212,7 +1221,7 @@ export default function Page() {
       toast("ok", `Hızlı cüzdan boşaltıldı • ${ms}ms`, `${mon(bal - cost)} MON → MetaMask`);
       refresh();
     } catch (e) {
-      toast("err", "Geri gönderilemedi", humanError(e));
+      fail("Geri gönderilemedi", e, "Geri gönderilmedi");
     } finally {
       setBusy(null);
     }
@@ -1367,9 +1376,8 @@ export default function Page() {
       if (ev) toast("ok", `İhale #${dropId} sonuçlandı • ${ms}ms`, `Kazanan ${short(ev.winner)} · ${mon(winBid)} MON → Satıcıya %95, Dropt'a %5`);
       refresh();
     } catch (e) {
-      console.warn("Hücum hatası:", e);
       setRush((r) => ({ ...r, phase: "bitti", msg: humanError(e) }));
-      toast("err", "Gösteri durdu", errorDetail(e));
+      fail("Gösteri durdu", e, "Gösteri durduruldu");
     }
   };
 
@@ -1395,7 +1403,7 @@ export default function Page() {
       toast("ok", "Alıcı cüzdanları boşaltıldı", `${mon(res.reduce((a, b) => a + b, 0n))} MON → ${short(dest)}`);
       refresh();
     } catch (e) {
-      toast("err", "Toplanamadı", humanError(e));
+      fail("Toplanamadı", e, "Toplanmadı");
     } finally {
       setBusy(null);
     }
@@ -1537,7 +1545,7 @@ export default function Page() {
         </div>
         <div className="ml-auto flex items-center gap-2">
           {wrongChain && (
-            <button onClick={switchChain} className={BTN_STAMP}>
+            <button onClick={() => switchChain()} className={BTN_STAMP}>
               Monad Testnet&apos;e geç
             </button>
           )}
