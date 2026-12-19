@@ -39,6 +39,8 @@ declare global {
 
 /* ════════════════════════════ Ayarlar ════════════════════════════ */
 
+/** Her müzayede: 20 sn mühürlü teklif + 20 sn zarf açma. */
+const LOT_SECONDS = 20n;
 const CUSTOM_RPC = process.env.NEXT_PUBLIC_MONAD_RPC || "";
 const RPC_URL = CUSTOM_RPC || monadTestnet.rpcUrls.default.http[0];
 // Chain ID 10143 — özel RPC verildiyse MetaMask'a da o eklenir
@@ -456,14 +458,12 @@ export default function Page() {
   const [botBal, setBotBal] = useState<bigint | null>(null);
   const [rush, setRush] = useState<Rush>({ phase: "idle", rows: [] });
 
-  const [form, setForm] = useState<{ name: string; detail: string; category: Category; condition: Condition; min: string; commit: string; reveal: string }>({
+  const [form, setForm] = useState<{ name: string; detail: string; category: Category; condition: Condition; min: string }>({
     name: "",
     detail: "",
     category: "Kulaklık",
     condition: "Kutusu açılmamış",
     min: "0,05",
-    commit: "15",
-    reveal: "15",
   });
 
   const [view, setView] = useState<View>("salon");
@@ -909,8 +909,8 @@ export default function Page() {
     const items = Array.from({ length: 4 }, (_, i) => ({
       title: lotTitle(SAMPLES[(start + i) % SAMPLES.length]),
       min: toWei(SAMPLE_MIN * scale),
-      commit: 15n,
-      reveal: 15n,
+      commit: LOT_SECONDS,
+      reveal: LOT_SECONDS,
     }));
     if (await createDrops(items, "market")) go("salon");
   };
@@ -923,7 +923,7 @@ export default function Page() {
   const createManual = async () => {
     let item: DropInput;
     try {
-      item = { title: lotTitle(form), min: parseMon(form.min), commit: BigInt(form.commit), reveal: BigInt(form.reveal) };
+      item = { title: lotTitle(form), min: parseMon(form.min), commit: LOT_SECONDS, reveal: LOT_SECONDS };
     } catch {
       return toast("err", "Taban fiyat geçersiz", "Örnek: 0,05");
     }
@@ -1192,10 +1192,10 @@ export default function Page() {
         await s.done;
       }
 
-      // 1) Satıcı 15+15 sn'lik kapalı zarf ihalesi açar
+      // 1) Satıcı 20+20 sn'lik kapalı zarf ihalesi açar
       setRush((r) => ({ ...r, msg: "Satıcı lotu kürsüye çıkarıyor…" }));
       const title = lotTitle(SAMPLES[Math.floor(Math.random() * SAMPLES.length)]);
-      const { ids } = await sendCreates(local, [{ title, min, commit: 15n, reveal: 15n }]);
+      const { ids } = await sendCreates(local, [{ title, min, commit: LOT_SECONDS, reveal: LOT_SECONDS }]);
       const dropId = ids[0];
       if (!dropId) throw new Error("İhale açılamadı");
       const drop = (await publicClient.readContract({ address: contract, abi: SEALED_ABI, functionName: "drops", args: [dropId] })) as readonly unknown[];
@@ -1636,14 +1636,14 @@ export default function Page() {
                     <input className={`${INPUT} font-mono`} required inputMode="decimal" value={form.min} onChange={(e) => setForm({ ...form, min: e.target.value })} />
                   </Labeled>
                   <Labeled label="Teklif süresi">
-                    <DurationSelect v={form.commit} on={(v) => setForm({ ...form, commit: v })} />
+                    <div className={`${INPUT} font-mono text-soft`}>{Number(LOT_SECONDS)} saniye</div>
                   </Labeled>
                   <Labeled label="Zarf açma süresi">
-                    <DurationSelect v={form.reveal} on={(v) => setForm({ ...form, reveal: v })} />
+                    <div className={`${INPUT} font-mono text-soft`}>{Number(LOT_SECONDS)} saniye</div>
                   </Labeled>
                 </div>
                 <p className="text-sm text-soft">
-                  Alıcılar zarf açma süresinde geri gelip zarfını açmalı. Teklif süresi uzunsa bu süreyi de uzun tut. Lot açıldıktan sonra değiştirilemez.
+                  Her müzayede 20 saniye teklif, ardından 20 saniye zarf açma sürer. Alıcılar bu sürede geri gelip zarfını açmalı.
                 </p>
                 <button type="submit" disabled={!!busy || !form.name.trim()} className={`${BTN_INK} w-full py-3.5`}>
                   {busy === "manual" ? "Lot açılıyor…" : "Lotu müzayedeye çıkar"}
@@ -1803,7 +1803,7 @@ export default function Page() {
             </div>
             <div className={PANEL}>
               <h2 className="font-bold">Salonu örnek lotlarla doldur</h2>
-              <p className="mt-1 text-sm text-soft">Koleksiyoncuların aradığı modellerden dört lot açar, teklif ve açılış süresi 15'er saniye. Parçalar temsilidir.</p>
+              <p className="mt-1 text-sm text-soft">Koleksiyoncuların aradığı modellerden dört lot açar, teklif ve açılış süresi 20&apos;şer saniye. Parçalar temsilidir.</p>
               <button onClick={fillMarket} disabled={!!busy} className={`${BTN_LINE} mt-3 w-full`}>
                 {busy === "market" ? "Lotlar açılıyor…" : "Dört örnek lot aç"}
               </button>
@@ -2297,27 +2297,6 @@ function Labeled({ label, children }: { label: string; children: React.ReactNode
       <span className="mb-1.5 block">{label}</span>
       <span className="block font-normal">{children}</span>
     </label>
-  );
-}
-
-const DURATIONS: [string, string][] = [
-  ["15", "15 saniye"],
-  ["30", "30 saniye"],
-  ["120", "2 dakika"],
-  ["600", "10 dakika"],
-  ["3600", "1 saat"],
-  ["86400", "1 gün"],
-  ["259200", "3 gün"],
-];
-function DurationSelect({ v, on }: { v: string; on: (v: string) => void }) {
-  return (
-    <select className={INPUT} value={v} onChange={(e) => on(e.target.value)}>
-      {DURATIONS.map(([s, l]) => (
-        <option key={s} value={s}>
-          {l}
-        </option>
-      ))}
-    </select>
   );
 }
 
