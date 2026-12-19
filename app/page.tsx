@@ -78,22 +78,8 @@ const PRESETS = {
 const SCALES = [1, 0.1, 0.01];
 
 const MODE = [
-  {
-    label: "Taze Fazla",
-    icon: "🥖",
-    badge: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/40",
-    bar: "bg-emerald-400",
-    btn: "bg-emerald-500 hover:bg-emerald-400 text-emerald-950",
-    glow: "hover:border-emerald-500/50",
-  },
-  {
-    label: "Akşam Fırsatı",
-    icon: "🌆",
-    badge: "bg-amber-500/15 text-amber-300 ring-amber-500/40",
-    bar: "bg-amber-400",
-    btn: "bg-amber-400 hover:bg-amber-300 text-amber-950",
-    glow: "hover:border-amber-500/50",
-  },
+  { label: "Taze fazla", badge: "bg-leaf/15 text-leaf", bar: "bg-leaf" },
+  { label: "Akşam fırsatı", badge: "bg-accent/15 text-accent", bar: "bg-accent" },
 ];
 
 /* ════════════════════════════ Tipler ════════════════════════════ */
@@ -1078,379 +1064,175 @@ export default function Page() {
 
   /* ════════════════ Arayüz ════════════════ */
 
+  const copyBurner = async () => {
+    if (!burner) return;
+    try {
+      await navigator.clipboard.writeText(burner.address);
+      toast("info", "Adres kopyalandı", burner.address);
+    } catch {
+      toast("err", "Kopyalanamadı", burner.address);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[#07070b] text-zinc-100">
-      {/* Arka plan parıltısı */}
-      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,rgba(131,110,249,0.18),transparent_55%)]" />
+    <div className="min-h-screen bg-bg text-cream">
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(247,163,75,0.10),transparent_55%)]" />
 
-      {/* ═══ Header ═══ */}
-      <header className="sticky top-0 z-30 border-b border-white/5 bg-[#07070b]/80 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3">
-          <div className="mr-auto flex items-center gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-emerald-400 to-violet-500 text-xl shadow-lg shadow-violet-500/20">
-              🥐
-            </div>
-            <div>
-              <div className="text-lg font-black tracking-tight">
-                Drop<span className="text-violet-400">t</span>
-              </div>
-              <div className="text-[11px] text-zinc-400">Düşen fiyatlı anlık gıda borsası • Monad Testnet</div>
-            </div>
+      {/* ═══ Üst bar ═══ */}
+      <header className="sticky top-0 z-30 border-b border-line/60 bg-bg/85 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4">
+          <div className="font-display text-2xl font-extrabold tracking-tight">
+            Drop<span className="text-accent">t</span>
           </div>
-
-          <Stat label="Uygulama Geliri (%5)" value={`${mon(treasury, 4)} MON`} accent="text-violet-300" />
-          <Stat label="Toplam Ciro" value={`${mon(gross, 3)} MON`} />
-          <Stat
-            label="Ort. Onay Süresi"
-            value={avgMs !== null ? `${avgMs} ms` : "— ms"}
-            sub={lastMs !== null ? `son: ${lastMs} ms • ${measured.length} tx` : "henüz ölçüm yok"}
-            accent="text-emerald-300"
+          <HeadStat label="Platform kasası (%5)" value={`${mon(treasury, 2)} MON`} />
+          <HeadStat label="Toplam ciro" value={`${mon(gross, 2)} MON`} />
+          <HeadStat
+            label="Ortalama onay"
+            value={avgMs !== null ? `${avgMs} ms` : "Henüz alım yok"}
+            sub={lastMs !== null ? `son ${lastMs} ms · ${measured.length} alım` : undefined}
           />
-
-          {account ? (
-            <div className="flex items-center gap-2">
-              {wrongChain && (
-                <button onClick={switchChain} className="rounded-lg bg-red-500/90 px-3 py-2 text-xs font-bold text-white hover:bg-red-400">
-                  Monad Testnet&apos;e geç
-                </button>
-              )}
+          <div className="ml-auto flex items-center gap-2">
+            {wrongChain && (
+              <button onClick={switchChain} className="rounded-xl bg-red-500/90 px-3 py-2.5 text-sm font-bold text-white hover:bg-red-400">
+                Monad Testnet&apos;e geç
+              </button>
+            )}
+            {account ? (
               <a
                 href={addrUrl(account)}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-right hover:bg-white/10"
+                className="rounded-xl border border-line px-4 py-2 text-right transition hover:border-accent/60"
               >
-                <div className="font-mono text-xs text-zinc-300">🦊 {short(account)}</div>
-                <div className="text-sm font-bold tabular-nums">{mmBal !== null ? `${mon(mmBal, 3)} MON` : "…"}</div>
+                <div className="font-mono text-xs text-muted">{short(account)}</div>
+                <div className="text-sm font-bold tabular-nums">{mmBal !== null ? `${mon(mmBal, 2)} MON` : "…"}</div>
               </a>
-            </div>
-          ) : (
-            <button
-              onClick={connect}
-              className="rounded-xl bg-violet-500 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-violet-500/30 hover:bg-violet-400"
-            >
-              🦊 Cüzdan Bağla
-            </button>
-          )}
+            ) : (
+              <button
+                onClick={connect}
+                className="rounded-xl border border-line px-5 py-3 text-sm font-bold transition hover:border-accent hover:text-accent"
+              >
+                MetaMask bağla
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
-      <main className="relative mx-auto max-w-7xl space-y-6 px-4 py-6">
-        {/* ═══ 5 saniyede anlaşılır özet ═══ */}
-        <section className="grid gap-3 md:grid-cols-3">
-          <Pitch icon="⏬" title="Fiyat saniye saniye düşer" text="İşletme fazla ürünü açar; ilk 'Şimdi Kap' diyen o anki fiyattan alır." />
-          <Pitch icon="⚡" title="Monad: ~ms onay, paralel yürütme" text="Her ilan ayrı storage slotu → farklı ilanlara gelen alımlar çakışmaz. Aynı ilanda stok biterse gerisi reddedilir." />
-          <Pitch icon="💸" title="%95 işletmeye, %5 platforma — anında" text="Bedava token yok. Ödeme MON ile, aynı işlemde bölünür; fazla ödeme otomatik iade." />
+      <main className="relative mx-auto max-w-6xl space-y-8 px-5 pb-16 pt-10">
+        {/* ═══ Hero ═══ */}
+        <section className="grid items-end gap-8 lg:grid-cols-[1.4fr_1fr]">
+          <div>
+            <h1 className="font-display text-5xl font-extrabold leading-[1.02] tracking-tight sm:text-6xl lg:text-7xl">
+              Fiyat her saniye düşüyor. İlk basan kapar.
+            </h1>
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted">
+              Fırın ve kafelerin elinde kalan taze ürünler. Beklersen ucuzlar, çok beklersen başkası alır.
+            </p>
+            <div className="mt-5 flex flex-wrap gap-2 text-xs text-muted">
+              <Chip>%95 işletmeye, %5 platforma — aynı işlemde</Chip>
+              <Chip>Fazla ödeme anında iade</Chip>
+              <Chip>Stok bitince gerisi reddedilir, çift satış yok</Chip>
+            </div>
+          </div>
+
+          {/* Hızlı Cüzdan */}
+          <div className="rounded-2xl bg-card p-6">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-baseline gap-3">
+                <span className="text-lg font-bold">Hızlı Cüzdan</span>
+                <span className="text-lg font-bold tabular-nums text-accent">{burnerBal !== null ? `${mon(burnerBal, 2)} MON` : "0,00 MON"}</span>
+              </div>
+              <button
+                onClick={toggleFast}
+                className={`relative h-7 w-12 shrink-0 rounded-full transition ${fastMode ? "bg-accent" : "bg-line"}`}
+                aria-label="Hızlı cüzdanı aç/kapat"
+                title={fastMode ? "Açık: alımlar onay penceresi açmadan" : "Kapalı: alımlar MetaMask ile"}
+              >
+                <span className={`absolute top-1 h-5 w-5 rounded-full bg-cream transition-all ${fastMode ? "left-6" : "left-1"}`} />
+              </button>
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              Tek dokunuşla alır, onay penceresi açmaz. Anahtarı bu tarayıcıda durur, yalnızca testnet MON&apos;u koy.
+            </p>
+            {burner ? (
+              <>
+                <button onClick={copyBurner} className="mt-3 border-b border-cream/40 pb-0.5 text-sm font-semibold hover:border-accent hover:text-accent">
+                  {short(burner.address)} adresini kopyala
+                </button>
+                <div className="mt-4 flex gap-2">
+                  <input
+                    value={topUp}
+                    onChange={(e) => setTopUp(e.target.value)}
+                    className="w-20 rounded-xl border border-line bg-bg px-3 py-2 text-right font-mono text-sm outline-none focus:border-accent"
+                    aria-label="Yüklenecek MON"
+                  />
+                  <button
+                    onClick={fundBurner}
+                    disabled={!!busy}
+                    className="flex-1 rounded-xl bg-accent px-3 py-2 text-sm font-bold text-bg hover:brightness-110 disabled:opacity-50"
+                  >
+                    {busy === "fund" ? "Yükleniyor…" : "MetaMask'tan yükle"}
+                  </button>
+                  <button
+                    onClick={sweepBurner}
+                    disabled={!!busy}
+                    className="rounded-xl border border-line px-3 py-2 text-sm hover:border-accent/60 disabled:opacity-50"
+                    title="Kalan bakiyeyi MetaMask'a geri gönder"
+                  >
+                    Geri al
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button onClick={toggleFast} className="mt-3 border-b border-cream/40 pb-0.5 text-sm font-semibold hover:border-accent hover:text-accent">
+                Hızlı cüzdanı oluştur
+              </button>
+            )}
+          </div>
         </section>
 
-        {/* ═══ Kurulum: kontrat yoksa ═══ */}
+        {/* ═══ Kontratı bağla ═══ */}
         {mounted && !contract && (
-          <section className="rounded-2xl border border-violet-500/30 bg-violet-500/5 p-5">
-            <h2 className="text-lg font-bold">🚀 Kontrat Kurulumu</h2>
-            <p className="mt-1 text-sm text-zinc-400">
-              DroptDutch kontratını tek tıkla Monad Testnet&apos;e yayınla ya da Remix&apos;te deploy ettiğin adresi yapıştır.
-            </p>
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              {!account ? (
-                <button onClick={connect} className="rounded-xl bg-violet-500 px-4 py-2.5 font-bold hover:bg-violet-400">
-                  1) Cüzdan Bağla
-                </button>
-              ) : (
-                <button
-                  onClick={deploy}
-                  disabled={busy === "deploy"}
-                  className="rounded-xl bg-violet-500 px-4 py-2.5 font-bold hover:bg-violet-400 disabled:opacity-50"
-                >
-                  {busy === "deploy" ? "Yayınlanıyor…" : "Kontratı Deploy Et (MetaMask)"}
-                </button>
-              )}
-              <span className="text-zinc-500">veya</span>
+          <section className="rounded-2xl border border-dashed border-line p-7">
+            <h2 className="font-display text-2xl font-bold">Kontratı bağla</h2>
+            <p className="mt-2 text-muted">Kontratı buradan Monad Testnet&apos;e yayınla ya da Remix&apos;te yayınladığın adresi yapıştır.</p>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button
+                onClick={account ? deploy : connect}
+                disabled={busy === "deploy"}
+                className="rounded-xl bg-accent px-5 py-3 font-bold text-bg hover:brightness-110 disabled:opacity-50"
+              >
+                {busy === "deploy" ? "Yayınlanıyor…" : account ? "Kontratı yayınla" : "Önce MetaMask bağla"}
+              </button>
+              <span className="text-muted">ya da</span>
               <input
                 value={addrInput}
                 onChange={(e) => setAddrInput(e.target.value)}
                 placeholder="0x… kontrat adresi"
-                className="w-96 max-w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2.5 font-mono text-sm outline-none focus:border-violet-400"
+                className="w-96 max-w-full rounded-xl border border-line bg-bg px-4 py-3 font-mono text-sm outline-none focus:border-accent"
               />
-              <button onClick={useAddress} className="rounded-xl border border-white/15 px-4 py-2.5 font-semibold hover:bg-white/5">
-                Kullan
+              <button onClick={useAddress} className="rounded-xl border border-line px-5 py-3 font-semibold hover:border-accent/60">
+                Bağla
               </button>
             </div>
           </section>
         )}
 
-        {/* ═══ Kontrol paneli ═══ */}
-        <section className="grid gap-4 lg:grid-cols-5">
-          {/* İşletme: hızlı demo kurulumu */}
-          <div className="self-start rounded-2xl border border-white/10 bg-zinc-900/60 p-5 lg:col-span-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold">🏪 İşletme • Hızlı Demo Kurulumu</h2>
-              <label className="flex items-center gap-2 text-xs text-zinc-400">
-                Fiyat ölçeği
-                <select
-                  value={scale}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    setScale(v);
-                    localStorage.setItem(LS.scale, String(v));
-                  }}
-                  className="rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-zinc-200"
-                >
-                  {SCALES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}× {s === 1 ? "(sunum)" : s === 0.1 ? "(önerilen testnet)" : "(çok düşük bakiye)"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <button
-                onClick={() => createLots([presetInput("fresh")], "fresh")}
-                disabled={!!busy}
-                className="group rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-left transition hover:border-emerald-400 hover:bg-emerald-500/15 disabled:opacity-50"
-              >
-                <div className="text-sm font-bold text-emerald-300">🥖 Taze Fazla Aç</div>
-                <div className="mt-1 font-mono text-xs text-zinc-300">
-                  {monNum(PRESETS.fresh.start * scale, 3)} → {monNum(PRESETS.fresh.floor * scale, 3)} MON • {PRESETS.fresh.qty} Adet •{" "}
-                  {PRESETS.fresh.duration} sn
-                </div>
-                <div className="mt-1 text-[11px] text-zinc-500">Gün içi fazla stok: 100 yapıldı, 80 satıldı, 20 kaldı.</div>
-                {busy === "fresh" && <div className="mt-1 text-xs text-emerald-300">Açılıyor…</div>}
-              </button>
-              <button
-                onClick={() => createLots([presetInput("closing")], "closing")}
-                disabled={!!busy}
-                className="group rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-left transition hover:border-amber-400 hover:bg-amber-500/15 disabled:opacity-50"
-              >
-                <div className="text-sm font-bold text-amber-300">🌆 Akşam 18:00 Fırsatı Aç</div>
-                <div className="mt-1 font-mono text-xs text-zinc-300">
-                  {monNum(PRESETS.closing.start * scale, 3)} → {monNum(PRESETS.closing.floor * scale, 3)} MON • {PRESETS.closing.qty} Adet •{" "}
-                  {PRESETS.closing.duration} sn
-                </div>
-                <div className="mt-1 text-[11px] text-zinc-500">Kapanış indirimi: kalan ürünler hızla, çok ucuza.</div>
-                {busy === "closing" && <div className="mt-1 text-xs text-amber-300">Açılıyor…</div>}
-              </button>
-            </div>
-
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => createLots([presetInput("fresh", 0), presetInput("fresh", 1), presetInput("closing", 0), presetInput("closing", 1)], "market")}
-                disabled={!!busy}
-                className="rounded-lg border border-white/15 px-3 py-2 text-xs font-semibold hover:bg-white/5 disabled:opacity-50"
-              >
-                {busy === "market" ? "Pazar kuruluyor…" : "🏙️ Pazarı Doldur (4 işletme, tek seferde)"}
-              </button>
-              <span className="text-[11px] text-zinc-500">
-                {fastMode ? "Hızlı Mod açık: popup yok, 4 ilan aynı anda zincire gider." : "MetaMask modunda her ilan için onay istenir."}
-              </span>
-            </div>
-
-            <details className="mt-4 rounded-xl border border-white/5 bg-black/20 p-3">
-              <summary className="cursor-pointer text-sm font-semibold text-zinc-300">✍️ Manuel ilan formu</summary>
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-6">
-                <input
-                  className="col-span-2 rounded-lg border border-white/10 bg-black/40 px-2 py-2 text-sm sm:col-span-2"
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                  placeholder="Ürün adı"
-                />
-                <select
-                  className="rounded-lg border border-white/10 bg-black/40 px-2 py-2 text-sm"
-                  value={form.mode}
-                  onChange={(e) => setForm({ ...form, mode: Number(e.target.value) })}
-                >
-                  <option value={0}>Taze Fazla</option>
-                  <option value={1}>Akşam Fırsatı</option>
-                </select>
-                <Field label="Başlangıç" v={form.start} on={(v) => setForm({ ...form, start: v })} />
-                <Field label="Taban" v={form.floor} on={(v) => setForm({ ...form, floor: v })} />
-                <div className="grid grid-cols-2 gap-2">
-                  <Field label="Sn" v={form.duration} on={(v) => setForm({ ...form, duration: v })} />
-                  <Field label="Adet" v={form.qty} on={(v) => setForm({ ...form, qty: v })} />
-                </div>
-              </div>
-              <button
-                onClick={createManual}
-                disabled={!!busy}
-                className="mt-3 rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold hover:bg-white/15 disabled:opacity-50"
-              >
-                {busy === "manual" ? "Açılıyor…" : "İlanı Aç"}
-              </button>
-            </details>
-          </div>
-
-          {/* Monad hız modu + hücum */}
-          <div className="space-y-4 lg:col-span-2">
-            <div className="rounded-2xl border border-violet-500/25 bg-violet-500/[0.06] p-5">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-bold">⚡ Hızlı Mod</h2>
-                  <p className="text-[11px] text-zinc-400">Popup&apos;sız oturum cüzdanı: tık → imza → ağ. Gerçek Monad hızı.</p>
-                </div>
-                <button
-                  onClick={toggleFast}
-                  className={`relative h-7 w-12 rounded-full transition ${fastMode ? "bg-violet-500" : "bg-zinc-700"}`}
-                  aria-label="Hızlı modu aç/kapat"
-                >
-                  <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${fastMode ? "left-6" : "left-1"}`} />
-                </button>
-              </div>
-              {burner && (
-                <div className="mt-3 space-y-2 text-xs">
-                  <div className="flex items-center justify-between rounded-lg bg-black/30 px-3 py-2">
-                    <a href={addrUrl(burner.address)} target="_blank" rel="noreferrer" className="font-mono text-zinc-300 hover:text-white">
-                      {short(burner.address)}
-                    </a>
-                    <span className="font-bold tabular-nums">{burnerBal !== null ? `${mon(burnerBal, 4)} MON` : "…"}</span>
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      value={topUp}
-                      onChange={(e) => setTopUp(e.target.value)}
-                      className="w-20 rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-right font-mono"
-                    />
-                    <button
-                      onClick={fundBurner}
-                      disabled={!!busy}
-                      className="flex-1 rounded-lg bg-violet-500/80 px-2 py-1.5 font-semibold hover:bg-violet-500 disabled:opacity-50"
-                    >
-                      {busy === "fund" ? "Yükleniyor…" : "MON Yükle (MetaMask)"}
-                    </button>
-                    <button
-                      onClick={sweepBurner}
-                      disabled={!!busy}
-                      className="rounded-lg border border-white/15 px-2 py-1.5 hover:bg-white/5 disabled:opacity-50"
-                      title="Kalan bakiyeyi MetaMask'a geri gönder"
-                    >
-                      ↩︎ Geri
-                    </button>
-                  </div>
-                  <p className="text-[10px] leading-snug text-zinc-500">
-                    Anahtar sadece bu tarayıcının localStorage&apos;ında. Yalnızca testnet demo bakiyesi koy.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="rounded-2xl border border-rose-500/25 bg-rose-500/[0.05] p-5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold">🔥 Akşam 18:00 Hücumu</h2>
-                <label className="flex items-center gap-1 text-xs text-zinc-400">
-                  Alıcı
-                  <select
-                    value={botCount}
-                    onChange={(e) => setBotCount(Number(e.target.value))}
-                    className="rounded-lg border border-white/10 bg-black/40 px-2 py-1 text-zinc-200"
-                  >
-                    {[4, 6, 8, 12].map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <p className="mt-1 text-[11px] text-zinc-400">
-                {botCount} farklı cüzdan aynı milisaniyede &quot;Şimdi Kap&quot;a basar. Hızlı cüzdan alıcıları fonlar.
-                {botBal !== null && <> Alıcı bakiyeleri: {mon(botBal, 3)} MON.</>}
-              </p>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <button
-                  onClick={() => runRush("spread")}
-                  disabled={rush.phase === "hazırlık" || rush.phase === "ateş"}
-                  className="rounded-xl bg-rose-500 px-3 py-2.5 text-sm font-bold hover:bg-rose-400 disabled:opacity-50"
-                >
-                  ⚡ Paralel Hücum
-                  <div className="text-[10px] font-normal opacity-90">farklı ilanlara aynı anda</div>
-                </button>
-                <button
-                  onClick={() => runRush("single")}
-                  disabled={rush.phase === "hazırlık" || rush.phase === "ateş"}
-                  className="rounded-xl border border-rose-400/50 px-3 py-2.5 text-sm font-bold text-rose-200 hover:bg-rose-500/10 disabled:opacity-50"
-                >
-                  🎯 Tek İlana Hücum
-                  <div className="text-[10px] font-normal opacity-90">oversell testi (en az stoklu)</div>
-                </button>
-              </div>
-              {storedBotsExist(mounted) && (
-                <button onClick={sweepBots} disabled={!!busy} className="mt-2 text-[11px] text-zinc-500 underline hover:text-zinc-300">
-                  {busy === "sweepBots" ? "toplanıyor…" : "alıcı cüzdanlarındaki MON'u geri topla"}
-                </button>
-              )}
-
-              {rush.phase !== "idle" && (
-                <div className="mt-3 rounded-xl bg-black/30 p-3 text-xs">
-                  {rush.msg && <div className="mb-2 animate-pulse text-rose-200">{rush.msg}</div>}
-                  {rush.phase === "bitti" && rush.rows.length > 0 && (
-                    <div className="mb-2 grid grid-cols-3 gap-2 text-center">
-                      <Mini label="Kapıldı" value={String(rushOk)} cls="text-emerald-300" />
-                      <Mini label="Reddedildi" value={String(rushRej)} cls="text-rose-300" />
-                      <Mini
-                        label="Ort. onay"
-                        value={rushMs.length ? `${Math.round(rushMs.reduce((a, b) => a + b, 0) / rushMs.length)}ms` : "—"}
-                        cls="text-violet-300"
-                      />
-                    </div>
-                  )}
-                  {rushBlocks.length > 0 && (
-                    <div className="mb-2 space-y-1">
-                      {rushBlocks.map(([bn, e]) => (
-                        <div key={bn} className="rounded-md bg-violet-500/10 px-2 py-1 text-violet-200">
-                          Blok #{bn}: <b>{e.n} alım</b> • {e.lots.size} farklı ilan • {e.ok} ✓ {e.rej > 0 && <>• {e.rej} ✗</>}
-                        </div>
-                      ))}
-                      {rush.spreadMs !== undefined && (
-                        <div className="text-[10px] text-zinc-500">Gönderim penceresi: {rush.spreadMs}ms</div>
-                      )}
-                    </div>
-                  )}
-                  <div className="max-h-48 space-y-1 overflow-auto">
-                    {rush.rows.map((r, i) => (
-                      <div key={i} className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-zinc-400">
-                          {i + 1}. {short(r.bot)} → #{r.lotId.toString()}
-                        </span>
-                        <span className="flex items-center gap-2">
-                          {r.ms !== undefined && <span className="tabular-nums text-zinc-300">{r.ms}ms</span>}
-                          <RushChip s={r.status} />
-                          {r.hash && (
-                            <a href={txUrl(r.hash)} target="_blank" rel="noreferrer" className="text-violet-300 hover:underline">
-                              tx↗
-                            </a>
-                          )}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  {rush.rows.some((r) => r.note && r.status !== "kapıldı") && (
-                    <div className="mt-2 text-[10px] text-zinc-500">✗ = aynı ilana gelen fazla talep; stok bitince kontrat SoldOut ile reddetti (çift satış yok).</div>
-                  )}
-                </div>
-              )}
-              <p className="mt-2 text-[10px] leading-snug text-zinc-500">
-                Monad reserve balance kuralı: 10 MON altı bir cüzdan 3 blokta yalnızca 1 değer transferi yapabilir — bu yüzden her alıcı ayrı cüzdan.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* ═══ Canlı ilanlar ═══ */}
+        {/* ═══ Şu an düşenler ═══ */}
         <section>
-          <div className="mb-3 flex items-end justify-between">
-            <h2 className="text-xl font-black">
-              Canlı Düşen Fiyatlar <span className="ml-2 align-middle text-xs font-normal text-zinc-500">{activeLots.length} aktif ilan</span>
-            </h2>
-            <span className="text-xs text-zinc-500">
-              Alıcı: {buyerAddr ? `${fastMode ? "⚡ Hızlı" : "🦊 MetaMask"} ${short(buyerAddr)}` : "bağlı değil"}
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+            <h2 className="font-display text-3xl font-extrabold tracking-tight">Şu an düşenler</h2>
+            <span className="text-sm text-muted">
+              {activeLots.length} aktif ilan · alıcı {buyerAddr ? `${fastMode ? "hızlı cüzdan" : "MetaMask"} ${short(buyerAddr)}` : "bağlı değil"}
             </span>
           </div>
           {sortedLots.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-white/10 p-10 text-center text-zinc-500">
-              {contract ? "Henüz ilan yok — yukarıdan bir senaryo aç." : "Kontrat kurulunca ilanlar burada canlı akacak."}
+            <div className="rounded-2xl bg-card p-10 text-center text-muted">
+              {contract ? "Henüz ilan yok. Aşağıdan elinde kalanı listele." : "Kontrat bağlanınca ilanlar burada canlı akacak."}
             </div>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {sortedLots.map((lot) => (
                 <LotCard
                   key={lot.id.toString()}
@@ -1467,62 +1249,247 @@ export default function Page() {
           )}
         </section>
 
-        {/* ═══ Canlı işlem akışı ═══ */}
-        <section className="rounded-2xl border border-white/10 bg-zinc-900/60 p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-base font-bold">📡 Canlı İşlem Akışı</h2>
-            <span className="text-[11px] text-zinc-500">Onay süresi = tx ağa ulaştığı an → bloğa girip makbuzun okunduğu an</span>
+        {/* ═══ İşletme + Hücum ═══ */}
+        <section className="grid gap-4 lg:grid-cols-5">
+          <div className="self-start rounded-2xl bg-card p-6 lg:col-span-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-xl font-bold">Elinde kalanı listele</h2>
+                <p className="text-sm text-muted">İşletme tarafı. Tek dokunuşla hazır senaryo aç.</p>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-muted">
+                Fiyat ölçeği
+                <select
+                  value={scale}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setScale(v);
+                    localStorage.setItem(LS.scale, String(v));
+                  }}
+                  className="rounded-lg border border-line bg-bg px-2 py-1 text-cream"
+                >
+                  {SCALES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}× {s === 1 ? "(sunum)" : s === 0.1 ? "(testnet)" : "(düşük bakiye)"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="mt-5 grid gap-3 sm:grid-cols-2">
+              <PresetButton
+                tone="leaf"
+                title="Taze fazla"
+                line={`${monNum(PRESETS.fresh.start * scale, 2)} → ${monNum(PRESETS.fresh.floor * scale, 2)} MON · ${PRESETS.fresh.qty} adet · ${PRESETS.fresh.duration} sn`}
+                hint="Gün içinde 100 yapıldı, 80 satıldı, 20 kaldı."
+                busy={busy === "fresh"}
+                disabled={!!busy}
+                onClick={() => createLots([presetInput("fresh")], "fresh")}
+              />
+              <PresetButton
+                tone="accent"
+                title="Akşam 18:00 fırsatı"
+                line={`${monNum(PRESETS.closing.start * scale, 2)} → ${monNum(PRESETS.closing.floor * scale, 2)} MON · ${PRESETS.closing.qty} adet · ${PRESETS.closing.duration} sn`}
+                hint="Kapanışa az kaldı, kalanlar hızla ucuzlar."
+                busy={busy === "closing"}
+                disabled={!!busy}
+                onClick={() => createLots([presetInput("closing")], "closing")}
+              />
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                onClick={() => createLots([presetInput("fresh", 0), presetInput("fresh", 1), presetInput("closing", 0), presetInput("closing", 1)], "market")}
+                disabled={!!busy}
+                className="rounded-xl border border-line px-4 py-2 text-sm font-semibold hover:border-accent/60 disabled:opacity-50"
+              >
+                {busy === "market" ? "Pazar kuruluyor…" : "Pazarı doldur (4 işletme)"}
+              </button>
+              <span className="text-xs text-muted">{fastMode ? "Hızlı cüzdan açık: 4 ilan aynı anda gider." : "MetaMask'ta her ilan için onay istenir."}</span>
+            </div>
+
+            <details className="mt-5 rounded-xl border border-line/70 p-4">
+              <summary className="cursor-pointer text-sm font-semibold">Kendi ilanını gir</summary>
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-6">
+                <input
+                  className="col-span-2 rounded-lg border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-accent"
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  placeholder="Ürün adı"
+                />
+                <select
+                  className="rounded-lg border border-line bg-bg px-2 py-2 text-sm"
+                  value={form.mode}
+                  onChange={(e) => setForm({ ...form, mode: Number(e.target.value) })}
+                >
+                  <option value={0}>Taze fazla</option>
+                  <option value={1}>Akşam fırsatı</option>
+                </select>
+                <Field label="Başlangıç" v={form.start} on={(v) => setForm({ ...form, start: v })} />
+                <Field label="Taban" v={form.floor} on={(v) => setForm({ ...form, floor: v })} />
+                <div className="grid grid-cols-2 gap-2">
+                  <Field label="Sn" v={form.duration} on={(v) => setForm({ ...form, duration: v })} />
+                  <Field label="Adet" v={form.qty} on={(v) => setForm({ ...form, qty: v })} />
+                </div>
+              </div>
+              <button
+                onClick={createManual}
+                disabled={!!busy}
+                className="mt-3 rounded-xl bg-cream px-4 py-2 text-sm font-bold text-bg hover:brightness-95 disabled:opacity-50"
+              >
+                {busy === "manual" ? "Açılıyor…" : "İlanı aç"}
+              </button>
+            </details>
+          </div>
+
+          {/* 18:00 hücumu */}
+          <div className="rounded-2xl bg-card p-6 lg:col-span-2">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-xl font-bold">18:00 hücumu</h2>
+              <label className="flex items-center gap-1 text-xs text-muted">
+                Alıcı
+                <select
+                  value={botCount}
+                  onChange={(e) => setBotCount(Number(e.target.value))}
+                  className="rounded-lg border border-line bg-bg px-2 py-1 text-cream"
+                >
+                  {[4, 6, 8, 12].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <p className="mt-1 text-sm text-muted">
+              {botCount} ayrı cüzdan aynı anda &quot;kap&quot;a basar. Hızlı cüzdan alıcıları fonlar.
+              {botBal !== null && <> Alıcılarda {mon(botBal, 2)} MON var.</>}
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                onClick={() => runRush("spread")}
+                disabled={rush.phase === "hazırlık" || rush.phase === "ateş"}
+                className="rounded-xl bg-accent px-3 py-3 text-left text-sm font-bold text-bg hover:brightness-110 disabled:opacity-50"
+              >
+                Paralel hücum
+                <div className="text-xs font-medium opacity-80">farklı ilanlara aynı anda</div>
+              </button>
+              <button
+                onClick={() => runRush("single")}
+                disabled={rush.phase === "hazırlık" || rush.phase === "ateş"}
+                className="rounded-xl border border-accent/60 px-3 py-3 text-left text-sm font-bold text-accent hover:bg-accent/10 disabled:opacity-50"
+              >
+                Tek ilana hücum
+                <div className="text-xs font-medium opacity-80">stoktan fazla alıcı</div>
+              </button>
+            </div>
+            {storedBotsExist(mounted) && (
+              <button onClick={sweepBots} disabled={!!busy} className="mt-2 text-xs text-muted underline hover:text-cream">
+                {busy === "sweepBots" ? "toplanıyor…" : "alıcılardaki MON'u geri topla"}
+              </button>
+            )}
+
+            {rush.phase !== "idle" && (
+              <div className="mt-4 rounded-xl bg-bg/60 p-4 text-sm">
+                {rush.msg && <div className="mb-2 animate-pulse text-accent">{rush.msg}</div>}
+                {rush.phase === "bitti" && rush.rows.length > 0 && (
+                  <div className="mb-3 grid grid-cols-3 gap-2 text-center">
+                    <Mini label="kaptı" value={String(rushOk)} cls="text-leaf" />
+                    <Mini label="reddedildi" value={String(rushRej)} cls="text-red-300" />
+                    <Mini
+                      label="ort. onay"
+                      value={rushMs.length ? `${Math.round(rushMs.reduce((a, b) => a + b, 0) / rushMs.length)} ms` : "—"}
+                      cls="text-accent"
+                    />
+                  </div>
+                )}
+                {rushBlocks.length > 0 && (
+                  <div className="mb-3 space-y-1">
+                    {rushBlocks.map(([bn, e]) => (
+                      <div key={bn} className="rounded-lg bg-accent/10 px-3 py-1.5 text-xs text-cream">
+                        Blok #{bn}: <b>{e.n} alım</b> · {e.lots.size} farklı ilan · {e.ok} kaptı
+                        {e.rej > 0 && <> · {e.rej} reddedildi</>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="max-h-48 space-y-1 overflow-auto text-xs">
+                  {rush.rows.map((r, i) => (
+                    <div key={i} className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-muted">
+                        {short(r.bot)} → #{r.lotId.toString()}
+                      </span>
+                      <span className="flex items-center gap-2">
+                        {r.ms !== undefined && <span className="tabular-nums">{r.ms} ms</span>}
+                        <RushChip s={r.status} />
+                        {r.hash && (
+                          <a href={txUrl(r.hash)} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                            tx
+                          </a>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {rushRej > 0 && (
+                  <div className="mt-2 text-xs text-muted">Reddedilenler: stok bitince kontrat geri çevirdi. Kimseye iki kez satılmadı.</div>
+                )}
+              </div>
+            )}
+            <p className="mt-4 text-xs leading-relaxed text-muted">
+              Monad&apos;da 10 MON altı bir cüzdan 3 blokta tek bir para transferi yapabilir. Bu yüzden her alıcı ayrı cüzdan.
+            </p>
+          </div>
+        </section>
+
+        {/* ═══ Son kapışlar ═══ */}
+        <section className="rounded-2xl bg-card p-6">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+            <h2 className="font-display text-xl font-bold">Son kapışlar</h2>
+            <span className="text-xs text-muted">Onay süresi: işlem ağa ulaştığı andan bloğa girene kadar</span>
           </div>
           {feed.length === 0 ? (
-            <div className="py-6 text-center text-sm text-zinc-500">Henüz alım yok.</div>
+            <div className="py-6 text-center text-muted">Henüz alım yok.</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="text-zinc-500">
-                  <tr className="border-b border-white/5">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs text-muted">
+                  <tr className="border-b border-line/60">
                     <th className="py-2 pr-3 font-medium">Durum</th>
-                    <th className="py-2 pr-3 font-medium">İlan</th>
+                    <th className="py-2 pr-3 font-medium">Ürün</th>
                     <th className="py-2 pr-3 font-medium">Alıcı</th>
                     <th className="py-2 pr-3 text-right font-medium">Fiyat</th>
-                    <th className="py-2 pr-3 text-right font-medium">İşletme %95 / Platform %5</th>
+                    <th className="py-2 pr-3 text-right font-medium">İşletme / Platform</th>
                     <th className="py-2 pr-3 text-right font-medium">Onay</th>
                     <th className="py-2 pr-3 text-right font-medium">Blok</th>
-                    <th className="py-2 pr-3 font-medium">Kaynak</th>
-                    <th className="py-2 font-medium">Tx</th>
+                    <th className="py-2 font-medium">İşlem</th>
                   </tr>
                 </thead>
                 <tbody>
                   {feed.slice(0, 40).map((f) => (
-                    <tr key={f.hash} className="border-b border-white/5 last:border-0">
-                      <td className="py-2 pr-3">
+                    <tr key={f.hash} className="border-b border-line/40 last:border-0">
+                      <td className="py-2.5 pr-3">
                         {f.status === "pending" ? (
-                          <span className="text-amber-300">⏳ bekliyor</span>
+                          <span className="text-muted">bekliyor</span>
                         ) : f.status === "success" ? (
-                          <span className="text-emerald-300">✓ kapıldı</span>
+                          <span className="font-semibold text-leaf">kaptı</span>
                         ) : (
-                          <span className="text-rose-300">✗ reddedildi</span>
+                          <span className="text-red-300">reddedildi</span>
                         )}
                       </td>
-                      <td className="max-w-[220px] truncate py-2 pr-3 text-zinc-300">{lotTitle(f.lotId)}</td>
-                      <td className="py-2 pr-3 font-mono text-zinc-400">{short(f.buyer)}</td>
-                      <td className="py-2 pr-3 text-right font-semibold tabular-nums">{f.price !== undefined ? `${mon(f.price, 5)}` : "—"}</td>
-                      <td className="py-2 pr-3 text-right tabular-nums text-zinc-400">
-                        {f.price !== undefined && f.fee !== undefined ? (
-                          <>
-                            <span className="text-emerald-300">{mon(f.price - f.fee, 5)}</span> / <span className="text-violet-300">{mon(f.fee, 5)}</span>
-                          </>
-                        ) : (
-                          "—"
-                        )}
+                      <td className="max-w-[220px] truncate py-2.5 pr-3">{lotTitle(f.lotId)}</td>
+                      <td className="py-2.5 pr-3 font-mono text-xs text-muted">
+                        {short(f.buyer)} <ViaChip via={f.via} />
                       </td>
-                      <td className="py-2 pr-3 text-right font-bold tabular-nums text-emerald-300">{f.ms !== undefined ? `${f.ms} ms` : "—"}</td>
-                      <td className="py-2 pr-3 text-right tabular-nums text-zinc-400">{f.block !== undefined ? `#${f.block}` : "—"}</td>
-                      <td className="py-2 pr-3">
-                        <ViaChip via={f.via} />
+                      <td className="py-2.5 pr-3 text-right font-semibold tabular-nums">{f.price !== undefined ? mon(f.price, 4) : "—"}</td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums text-muted">
+                        {f.price !== undefined && f.fee !== undefined ? `${mon(f.price - f.fee, 4)} / ${mon(f.fee, 4)}` : "—"}
                       </td>
-                      <td className="py-2">
-                        <a href={txUrl(f.hash)} target="_blank" rel="noreferrer" className="font-mono text-violet-300 hover:underline">
-                          {f.hash.slice(0, 10)}…↗
+                      <td className="py-2.5 pr-3 text-right font-bold tabular-nums text-accent">{f.ms !== undefined ? `${f.ms} ms` : "—"}</td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums text-muted">{f.block !== undefined ? `#${f.block}` : "—"}</td>
+                      <td className="py-2.5">
+                        <a href={txUrl(f.hash)} target="_blank" rel="noreferrer" className="font-mono text-xs text-accent hover:underline">
+                          {f.hash.slice(0, 10)}…
                         </a>
                       </td>
                     </tr>
@@ -1533,14 +1500,14 @@ export default function Page() {
           )}
         </section>
 
-        {/* ═══ Footer ═══ */}
+        {/* ═══ Alt bilgi ═══ */}
         {contract && (
-          <footer className="flex flex-wrap items-center justify-between gap-3 pb-10 text-xs text-zinc-500">
-            <div className="flex flex-wrap items-center gap-3">
+          <footer className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
+            <div className="flex flex-wrap items-center gap-4">
               <span>
-                Kontrat:{" "}
-                <a href={addrUrl(contract)} target="_blank" rel="noreferrer" className="font-mono text-zinc-300 hover:underline">
-                  {contract}
+                Kontrat{" "}
+                <a href={addrUrl(contract)} target="_blank" rel="noreferrer" className="font-mono text-cream hover:text-accent">
+                  {short(contract)}
                 </a>
               </span>
               <button
@@ -1548,46 +1515,39 @@ export default function Page() {
                   localStorage.removeItem(LS.contract);
                   setContract(null);
                 }}
-                className="underline hover:text-zinc-300"
+                className="underline hover:text-cream"
               >
                 değiştir
               </button>
-              <span>Sahip: {short(owner ?? undefined)}</span>
+              <span>Sahip {short(owner ?? undefined)}</span>
               <span title={RPC_URL}>
-                RPC: {CUSTOM_RPC ? "özel" : "public (rate-limit'li)"} • makbuz sorgusu {POLL_MS}ms
+                RPC {CUSTOM_RPC ? "özel" : "public (yoğun olabilir)"} · makbuz sorgusu {POLL_MS} ms
               </span>
             </div>
             {isOwner && (
               <button
                 onClick={withdraw}
                 disabled={busy === "withdraw" || treasury === 0n}
-                className="rounded-lg border border-violet-400/40 px-3 py-1.5 font-semibold text-violet-200 hover:bg-violet-500/10 disabled:opacity-40"
+                className="rounded-xl border border-accent/60 px-4 py-2 font-semibold text-accent hover:bg-accent/10 disabled:opacity-40"
               >
-                {busy === "withdraw" ? "Çekiliyor…" : `🏦 Kasayı Çek (${mon(treasury, 4)} MON)`}
+                {busy === "withdraw" ? "Çekiliyor…" : `Kasayı çek (${mon(treasury, 4)} MON)`}
               </button>
             )}
           </footer>
         )}
       </main>
 
-      {/* ═══ Toast'lar ═══ */}
-      <div className="fixed right-4 top-20 z-50 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col gap-2">
+      {/* ═══ Bildirimler ═══ */}
+      <div className="fixed right-4 top-24 z-50 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col gap-2">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`rounded-xl border px-4 py-3 shadow-2xl backdrop-blur-xl ${
-              t.kind === "ok"
-                ? "border-emerald-400/40 bg-emerald-950/90"
-                : t.kind === "err"
-                  ? "border-rose-400/40 bg-rose-950/90"
-                  : "border-violet-400/40 bg-violet-950/90"
+            className={`rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-xl ${
+              t.kind === "ok" ? "border-accent/50 bg-[#2a1f15]/95" : t.kind === "err" ? "border-red-400/40 bg-[#2a1615]/95" : "border-line bg-card/95"
             }`}
           >
-            <div className="text-sm font-bold">
-              {t.kind === "ok" ? "✅ " : t.kind === "err" ? "⛔ " : "⏱ "}
-              {t.title}
-            </div>
-            {t.body && <div className="mt-0.5 break-all text-xs text-zinc-300">{t.body}</div>}
+            <div className={`text-sm font-bold ${t.kind === "ok" ? "text-accent" : t.kind === "err" ? "text-red-300" : "text-cream"}`}>{t.title}</div>
+            {t.body && <div className="mt-0.5 break-all text-xs text-muted">{t.body}</div>}
           </div>
         ))}
       </div>
@@ -1635,137 +1595,140 @@ function LotCard({
   const atFloor = left <= 0;
 
   return (
-    <div
-      className={`relative flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/70 p-4 transition ${m.glow} ${
-        live ? "" : "opacity-60"
-      }`}
-    >
+    <div className={`relative flex flex-col overflow-hidden rounded-2xl bg-card p-5 ${live ? "" : "opacity-55"}`}>
       <div className="flex items-start justify-between gap-2">
-        <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${m.badge}`}>
-          {m.icon} {m.label}
-        </span>
-        <span className="font-mono text-[11px] text-zinc-500">#{lot.id.toString()}</span>
+        <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${m.badge}`}>{m.label}</span>
+        <span className="font-mono text-xs text-muted">#{lot.id.toString()}</span>
       </div>
-      <h3 className="mt-2 line-clamp-2 min-h-[2.5rem] text-sm font-semibold leading-tight">{lot.title}</h3>
+      <h3 className="mt-3 line-clamp-2 min-h-[3rem] text-lg font-bold leading-snug">{lot.title}</h3>
 
-      <div className="mt-3">
-        <div className="text-[10px] uppercase tracking-wider text-zinc-500">{live ? (atFloor ? "Taban fiyatta" : "Şu anki fiyat") : "Son durum"}</div>
-        <div className={`font-mono text-3xl font-black tabular-nums ${live ? "text-white" : "text-zinc-400"}`}>
+      <div className="mt-2">
+        <div className="text-xs text-muted">{live ? (atFloor ? "Taban fiyatta" : "Şu anki fiyat") : "Son fiyat"}</div>
+        <div className="font-display text-4xl font-extrabold tabular-nums tracking-tight">
           {monNum(price, dec)}
-          <span className="ml-1 text-sm font-bold text-zinc-400">MON</span>
+          <span className="ml-1.5 text-base font-bold text-muted">MON</span>
         </div>
-        <div className="mt-1 flex justify-between font-mono text-[11px] text-zinc-500">
-          <span>Başl. {mon(lot.startPrice, 3)}</span>
-          <span>Taban (Floor) {mon(lot.floorPrice, 3)}</span>
-        </div>
-        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/5">
+        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line/60">
           <div className={`h-full ${m.bar} transition-[width] duration-200`} style={{ width: `${100 - pct}%` }} />
         </div>
-        <div className="mt-1 text-[11px] text-zinc-500">
-          {live ? (atFloor ? "Süre doldu • taban fiyattan satışta" : `⏱ ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")} sonra tabana iner`) : ""}
+        <div className="mt-2 flex justify-between text-xs text-muted">
+          <span>{mon(lot.startPrice, 2)} ile başladı</span>
+          <span>taban {mon(lot.floorPrice, 2)}</span>
+        </div>
+        <div className="mt-1 text-xs text-muted">
+          {live ? (atFloor ? "Süre doldu, tabandan satılıyor" : `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")} sonra tabana iner`) : ""}
         </div>
       </div>
 
-      <div className="mt-3 flex items-center justify-between text-xs">
+      <div className="mt-4 flex items-center justify-between text-sm">
         <span className="font-semibold">
-          Kalan: <span className="tabular-nums">{lot.remainingQty.toString()}/{lot.initialQty.toString()}</span>
+          Kalan <span className="tabular-nums">{lot.remainingQty.toString()}/{lot.initialQty.toString()}</span>
         </span>
-        <span className="text-zinc-500">{sold > 0 ? `${sold} satıldı • ciro ${mon(lot.grossSales, 3)}` : "henüz satış yok"}</span>
-      </div>
-      <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/5">
-        <div className="h-full bg-white/40" style={{ width: `${(Number(lot.remainingQty) / Number(lot.initialQty)) * 100}%` }} />
+        <span className="text-xs text-muted">{sold > 0 ? `${sold} satıldı` : "henüz satış yok"}</span>
       </div>
 
       <button
         onClick={onBuy}
         disabled={!live || pending}
-        className={`mt-4 rounded-xl px-3 py-3 text-base font-black transition active:scale-[0.98] disabled:cursor-not-allowed ${
-          live ? m.btn : "bg-zinc-800 text-zinc-500"
+        className={`mt-4 rounded-xl px-3 py-3.5 text-base font-extrabold transition active:scale-[0.98] disabled:cursor-not-allowed ${
+          live ? "bg-accent text-bg hover:brightness-110" : "bg-line/60 text-muted"
         } ${pending ? "animate-pulse" : ""}`}
       >
-        {soldOut ? "TÜKENDİ" : !lot.active ? "KAPANDI" : pending ? "Onaylanıyor…" : `Şimdi Kap • ${monNum(price, dec)} MON`}
+        {soldOut ? "Tükendi" : !lot.active ? "Kapandı" : pending ? "Onaylanıyor…" : `Şimdi kap · ${monNum(price, dec)} MON`}
       </button>
-      <div className="mt-1.5 flex items-center justify-between text-[10px] text-zinc-500">
+      <div className="mt-2 flex items-center justify-between text-xs text-muted">
         <span>
           Satıcı{" "}
-          <a href={addrUrl(lot.seller)} target="_blank" rel="noreferrer" className="font-mono hover:text-zinc-300">
+          <a href={addrUrl(lot.seller)} target="_blank" rel="noreferrer" className="font-mono hover:text-cream">
             {short(lot.seller)}
           </a>
         </span>
         {canClose && live && (
-          <button onClick={onClose} className="underline hover:text-zinc-300">
+          <button onClick={onClose} className="underline hover:text-cream">
             ilanı kapat
           </button>
         )}
       </div>
-
-      {soldOut && (
-        <div className="pointer-events-none absolute right-[-38px] top-5 rotate-45 bg-rose-600 px-10 py-0.5 text-[10px] font-black tracking-widest text-white">
-          TÜKENDİ
-        </div>
-      )}
     </div>
   );
 }
 
-function Stat({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: string }) {
+function HeadStat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-1.5">
-      <div className="text-[10px] uppercase tracking-wider text-zinc-500">{label}</div>
-      <div className={`text-sm font-bold tabular-nums ${accent ?? ""}`}>{value}</div>
-      {sub && <div className="text-[10px] text-zinc-500">{sub}</div>}
+    <div>
+      <div className="text-xs text-muted">{label}</div>
+      <div className="text-base font-bold tabular-nums">{value}</div>
+      {sub && <div className="text-[11px] text-muted">{sub}</div>}
     </div>
   );
 }
 
-function Pitch({ icon, title, text }: { icon: string; title: string; text: string }) {
+function Chip({ children }: { children: React.ReactNode }) {
+  return <span className="rounded-full border border-line px-3 py-1">{children}</span>;
+}
+
+function PresetButton({
+  tone,
+  title,
+  line,
+  hint,
+  busy,
+  disabled,
+  onClick,
+}: {
+  tone: "leaf" | "accent";
+  title: string;
+  line: string;
+  hint: string;
+  busy: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
   return (
-    <div className="flex gap-3 rounded-2xl border border-white/10 bg-zinc-900/50 p-4">
-      <div className="text-2xl">{icon}</div>
-      <div>
-        <div className="text-sm font-bold">{title}</div>
-        <div className="mt-0.5 text-xs leading-snug text-zinc-400">{text}</div>
-      </div>
-    </div>
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`rounded-xl border bg-bg/50 p-4 text-left transition disabled:opacity-50 ${
+        tone === "leaf" ? "border-leaf/30 hover:border-leaf" : "border-accent/30 hover:border-accent"
+      }`}
+    >
+      <div className={`font-bold ${tone === "leaf" ? "text-leaf" : "text-accent"}`}>{busy ? "Açılıyor…" : `${title} aç`}</div>
+      <div className="mt-1 font-mono text-xs">{line}</div>
+      <div className="mt-1 text-xs text-muted">{hint}</div>
+    </button>
   );
 }
 
 function Field({ label, v, on }: { label: string; v: string; on: (v: string) => void }) {
   return (
-    <label className="flex flex-col text-[10px] text-zinc-500">
+    <label className="flex flex-col text-[11px] text-muted">
       {label}
-      <input value={v} onChange={(e) => on(e.target.value)} className="rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-sm text-zinc-100" />
+      <input value={v} onChange={(e) => on(e.target.value)} className="rounded-lg border border-line bg-bg px-2 py-1.5 font-mono text-sm text-cream outline-none focus:border-accent" />
     </label>
   );
 }
 
 function Mini({ label, value, cls }: { label: string; value: string; cls: string }) {
   return (
-    <div className="rounded-lg bg-white/5 py-1.5">
-      <div className={`text-base font-black ${cls}`}>{value}</div>
-      <div className="text-[10px] text-zinc-500">{label}</div>
+    <div className="rounded-lg bg-card py-2">
+      <div className={`text-lg font-extrabold ${cls}`}>{value}</div>
+      <div className="text-[11px] text-muted">{label}</div>
     </div>
   );
 }
 
 function RushChip({ s }: { s: RushRow["status"] }) {
   const map: Record<RushRow["status"], string> = {
-    hazır: "bg-zinc-700 text-zinc-200",
-    gönderildi: "bg-amber-500/20 text-amber-200",
-    kapıldı: "bg-emerald-500/20 text-emerald-200",
-    reddedildi: "bg-rose-500/20 text-rose-200",
+    hazır: "bg-line text-cream",
+    gönderildi: "bg-accent/20 text-accent",
+    kapıldı: "bg-leaf/20 text-leaf",
+    reddedildi: "bg-red-500/20 text-red-300",
     hata: "bg-red-600/30 text-red-200",
   };
-  return <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${map[s]}`}>{s}</span>;
+  return <span className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${map[s]}`}>{s === "kapıldı" ? "kaptı" : s}</span>;
 }
 
 function ViaChip({ via }: { via: Via }) {
-  const map: Record<Via, string> = {
-    metamask: "bg-orange-500/15 text-orange-200",
-    hızlı: "bg-violet-500/20 text-violet-200",
-    bot: "bg-rose-500/15 text-rose-200",
-    zincir: "bg-zinc-700/60 text-zinc-300",
-  };
-  return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${map[via]}`}>{via}</span>;
+  const label: Record<Via, string> = { metamask: "MetaMask", hızlı: "hızlı", bot: "hücum", zincir: "zincir" };
+  return <span className="ml-1 rounded bg-line/70 px-1.5 py-0.5 font-sans text-[10px] text-muted">{label[via]}</span>;
 }
-
