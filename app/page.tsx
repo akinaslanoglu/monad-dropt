@@ -270,12 +270,23 @@ async function reserveGuard(addr: Address, onWait?: () => void) {
   }
 }
 
+/** Hızlı cüzdan ücreti karşılayamıyorsa RPC'nin anlaşılmaz hatası yerine açık bir mesaj ver. */
+async function assertBurnerFunds(addr: Address, gas: bigint, maxFeePerGas: bigint, value = 0n) {
+  const need = gas * maxFeePerGas + value;
+  const bal = await publicClient.getBalance({ address: addr });
+  if (bal < need)
+    throw new Error(
+      `Hızlı cüzdanda yeterli MON yok: ~${mon(need, 3)} MON gerekli, ${mon(bal, 3)} var. Cüzdan sayfasından 'Yükle' ile MetaMask'tan MON aktar ya da hızlı cüzdanı kapatıp MetaMask'la devam et.`,
+    );
+}
+
 async function sendLocal(
   account: PrivateKeyAccount,
   req: { to: Address; data?: Hex; value?: bigint; gas: bigint },
   nonce?: number,
 ) {
   const fees = await getFees();
+  await assertBurnerFunds(account.address, req.gas, fees.maxFeePerGas, req.value ?? 0n);
   const n = nonce ?? (await publicClient.getTransactionCount({ address: account.address, blockTag: "pending" }));
   const serializedTransaction = await account.signTransaction({
     chainId: CHAIN.id,
@@ -829,6 +840,7 @@ export default function Page() {
       let t0 = performance.now();
       if (useBurner) {
         const fees = await getFees(true);
+        await assertBurnerFunds(from, gas, fees.maxFeePerGas);
         const nonce = await publicClient.getTransactionCount({ address: from, blockTag: "pending" });
         const serializedTransaction = await burner!.signTransaction({
           chainId: CHAIN.id,
