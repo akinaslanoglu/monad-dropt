@@ -68,7 +68,7 @@ const PRESETS = {
     start: 1.0,
     floor: 0.5,
     qty: 20,
-    duration: 180,
+    duration: 360,
     titles: ["Sıcak Simit • Merkez Fırın", "Ekşi Mayalı Ekmek • Talas Fırını", "Pastırmalı Börek • Kocasinan", "Kayseri Yağlaması • Melikgazi"],
   },
   closing: {
@@ -76,7 +76,7 @@ const PRESETS = {
     start: 0.5,
     floor: 0.2,
     qty: 5,
-    duration: 90,
+    duration: 180,
     titles: ["Kayseri Mantısı (porsiyon) • Lokanta", "Günün Çorbası + Pide • Esnaf", "Künefe Kutusu • Tatlıcı", "Sandviç Paketi • Kampüs Kafe"],
   },
 } as const;
@@ -500,7 +500,7 @@ export default function Page() {
   const [botBal, setBotBal] = useState<bigint | null>(null);
   const [rush, setRush] = useState<Rush>({ phase: "idle", rows: [] });
 
-  const [form, setForm] = useState({ title: "Simit Tablası • Fırın", mode: 0, start: "0.1", floor: "0.05", duration: "120", qty: "10" });
+  const [form, setForm] = useState({ title: "Simit Tablası • Fırın", mode: 0, start: "0.1", floor: "0.05", duration: "240", qty: "10" });
 
   // Polling fonksiyonları için güncel değerler
   const contractRef = useRef(contract);
