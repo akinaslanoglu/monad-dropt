@@ -223,6 +223,15 @@ function humanError(e: unknown): string {
 }
 
 /** Kullanıcıya gösterilecek ayrıntılı hata metni (MetaMask/RPC mesajı dahil). */
+const CANCELLED_BODY = "MetaMask\u2019te iptal ettin. Zincire hiçbir şey gönderilmedi, cüzdanından para çıkmadı.";
+
+/** Kullanıcı MetaMask'te işlemi reddetti mi? (hata değil, vazgeçme) */
+function isUserRejected(e: unknown): boolean {
+  if (e instanceof BaseError && e.walk((x) => x instanceof UserRejectedRequestError)) return true;
+  const code = (e as { code?: number } | null)?.code;
+  return code === 4001 || /user (rejected|denied)/i.test(e instanceof Error ? e.message : String(e));
+}
+
 function errorDetail(e: unknown): string {
   const base = humanError(e);
   if (e instanceof BaseError) {
@@ -864,8 +873,11 @@ export default function Page() {
       setContract(receipt.contractAddress);
       toast("ok", `Mühürlü ihale kontratı yayında • ${ms}ms`, receipt.contractAddress);
     } catch (e) {
-      console.error("Deploy hatası:", e);
-      toast("err", "Deploy başarısız", errorDetail(e));
+      if (isUserRejected(e)) toast("info", "Kontrat yayınlanmadı", CANCELLED_BODY);
+      else {
+        console.warn("Deploy hatası:", e);
+        toast("err", "Deploy başarısız", errorDetail(e));
+      }
     } finally {
       setBusy(null);
     }
@@ -931,8 +943,11 @@ export default function Page() {
       refresh();
       return true;
     } catch (e) {
-      console.error("İhale hatası:", e);
-      toast("err", "Lot açılamadı", errorDetail(e));
+      if (isUserRejected(e)) toast("info", "Lot açılmadı", CANCELLED_BODY);
+      else {
+        console.warn("İhale hatası:", e);
+        toast("err", "Lot açılamadı", errorDetail(e));
+      }
       return false;
     } finally {
       setBusy(null);
@@ -1009,10 +1024,13 @@ export default function Page() {
       toast("ok", `Teklifin mühürlendi • ${ms}ms`, `Kimse göremez — kurucu bile. Teminat ${mon(deposit)} MON kilitlendi (fazlası açınca iade). Blok #${receipt.blockNumber}`);
       refresh();
     } catch (e) {
-      console.error("Mühür hatası:", e);
       const m = humanError(e);
       if (!/zaten mühürlü/.test(m)) localStorage.removeItem(secretKey(contract, d.id, me));
-      toast("err", "Mühürlenemedi", errorDetail(e));
+      if (isUserRejected(e)) toast("info", "Teklif verilmedi", CANCELLED_BODY);
+      else {
+        console.warn("Mühür hatası:", e);
+        toast("err", "Teklif yapılamadı", errorDetail(e));
+      }
     } finally {
       markPending(d, null);
     }
@@ -1045,8 +1063,11 @@ export default function Page() {
       );
       refresh();
     } catch (e) {
-      console.error("Reveal hatası:", e);
-      toast("err", "Zarf açılamadı", errorDetail(e));
+      if (isUserRejected(e)) toast("info", "Zarf açılmadı", CANCELLED_BODY);
+      else {
+        console.warn("Reveal hatası:", e);
+        toast("err", "Zarf açılamadı", errorDetail(e));
+      }
     } finally {
       markPending(d, null);
     }
@@ -1074,8 +1095,11 @@ export default function Page() {
       );
       refresh();
     } catch (e) {
-      console.error("Settle hatası:", e);
-      toast("err", "Sonuçlandırılamadı", errorDetail(e));
+      if (isUserRejected(e)) toast("info", "Çekiç indirilmedi", CANCELLED_BODY);
+      else {
+        console.warn("Settle hatası:", e);
+        toast("err", "Sonuçlandırılamadı", errorDetail(e));
+      }
     } finally {
       markPending(d, null);
     }
@@ -1163,8 +1187,11 @@ export default function Page() {
       toast("ok", `Hızlı cüzdan yüklendi • ${ms}ms`, `${topUp} MON → ${short(b.address)}`);
       refresh();
     } catch (e) {
-      console.error("Yükleme hatası:", e);
-      toast("err", "Yükleme başarısız", errorDetail(e));
+      if (isUserRejected(e)) toast("info", "Yükleme yapılmadı", CANCELLED_BODY);
+      else {
+        console.warn("Yükleme hatası:", e);
+        toast("err", "Yükleme başarısız", errorDetail(e));
+      }
     } finally {
       setBusy(null);
     }
@@ -1340,7 +1367,7 @@ export default function Page() {
       if (ev) toast("ok", `İhale #${dropId} sonuçlandı • ${ms}ms`, `Kazanan ${short(ev.winner)} · ${mon(winBid)} MON → Satıcıya %95, Dropt'a %5`);
       refresh();
     } catch (e) {
-      console.error("Hücum hatası:", e);
+      console.warn("Hücum hatası:", e);
       setRush((r) => ({ ...r, phase: "bitti", msg: humanError(e) }));
       toast("err", "Gösteri durdu", errorDetail(e));
     }
