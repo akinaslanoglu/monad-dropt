@@ -137,9 +137,17 @@ const publicClient = createPublicClient({
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const short = (a?: string) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "—");
-const mon = (wei: bigint, dec = 4) =>
-  Number(formatEther(wei)).toLocaleString("tr-TR", { minimumFractionDigits: dec, maximumFractionDigits: dec });
-const monNum = (x: number, dec = 4) => x.toLocaleString("tr-TR", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+/** Küçük tutarlar 0,00'a yuvarlanmasın: en az 2 anlamlı basamak göster (en fazla 6 ondalık). */
+const autoDec = (x: number, dec: number) => {
+  const a = Math.abs(x);
+  if (a === 0 || a >= 10 ** -dec) return dec;
+  return Math.min(6, Math.max(dec, Math.ceil(-Math.log10(a)) + 1));
+};
+const monNum = (x: number, dec = 4) => {
+  const d = autoDec(x, dec);
+  return x.toLocaleString("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d });
+};
+const mon = (wei: bigint, dec = 4) => monNum(Number(formatEther(wei)), dec);
 const toWei = (x: number) => parseEther(x.toFixed(8));
 const txUrl = (h: string) => `${EXPLORER}/tx/${h}`;
 const addrUrl = (a: string) => `${EXPLORER}/address/${a}`;
@@ -1140,8 +1148,14 @@ export default function Page() {
           <HeadStat label="Toplam ciro" value={`${mon(gross, 2)} MON`} />
           <HeadStat
             label="Ortalama onay"
-            value={avgMs !== null ? `${avgMs} ms` : "Henüz alım yok"}
-            sub={lastMs !== null ? `son ${lastMs} ms · ${measured.length} alım` : undefined}
+            value={avgMs !== null ? `${avgMs} ms` : feed.length ? "—" : "Henüz alım yok"}
+            sub={
+              lastMs !== null
+                ? `son ${lastMs} ms · ${measured.length} alım`
+                : feed.length
+                  ? `${feed.length} alım zincirde · süre alımı yapan tarayıcıda ölçülür`
+                  : undefined
+            }
           />
           <div className="ml-auto flex items-center gap-2">
             {wrongChain && (
