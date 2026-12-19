@@ -1093,6 +1093,7 @@ export default function Page() {
 
   const chainNow = (now + offsetRef.current) / 1000;
   const gross = lots.reduce((a, l) => a + l.grossSales, 0n);
+  const soldOnChain = lots.reduce((a, l) => a + Number(l.initialQty - l.remainingQty), 0);
   const measured = feed.filter((f) => f.ms !== undefined && f.status === "success");
   const avgMs = measured.length ? Math.round(measured.reduce((a, f) => a + (f.ms ?? 0), 0) / measured.length) : null;
   const lastMs = measured[0]?.ms ?? null;
@@ -1148,12 +1149,12 @@ export default function Page() {
           <HeadStat label="Toplam ciro" value={`${mon(gross, 2)} MON`} />
           <HeadStat
             label="Ortalama onay"
-            value={avgMs !== null ? `${avgMs} ms` : feed.length ? "—" : "Henüz alım yok"}
+            value={avgMs !== null ? `${avgMs} ms` : soldOnChain ? "—" : "Henüz alım yok"}
             sub={
               lastMs !== null
                 ? `son ${lastMs} ms · ${measured.length} alım`
-                : feed.length
-                  ? `${feed.length} alım zincirde · süre alımı yapan tarayıcıda ölçülür`
+                : soldOnChain
+                  ? `${soldOnChain} alım zincirde · süre alımı yapan tarayıcıda ölçülür`
                   : undefined
             }
           />
