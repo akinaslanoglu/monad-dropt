@@ -1,17 +1,20 @@
 {
-  "name": "tazebit",
+  "name": "dropt",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "compile": "node scripts/compile.mjs",
+    "test:contract": "node contracts/test/DroptDutch.test.mjs contracts/out/DroptDutch.json"
   },
   "dependencies": {
     "next": "16.5.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "viem": "^2.58.14"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
@@ -20,6 +23,7 @@
     "@types/react-dom": "^19",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
+    "solc": "^0.8.28",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
   }
