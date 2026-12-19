@@ -1,68 +1,73 @@
-# Dropt — Düşen Fiyatlı Anlık Gıda & Stok Borsası (Monad Blitz Kayseri)
+# Dropt — Kapalı Zarf Gıda İhalesi (Monad Blitz Kayseri)
 
-Fırın/kafe/restoranların elinde kalan ürünler için **Dutch auction**: fiyat saniye saniye düşer,
-ilk "Şimdi Kap" diyen o anki fiyattan alır. Ödeme MON ile aynı işlemde **%95 işletmeye / %5 platforma**
-bölünür, fazla gönderilen MON anında iade edilir.
+Fırın, kafe ve restoranların elinde kalan ürünler **commit-reveal mühürlü teklif ihalesiyle** satılır.
+Alıcı önce teklifinin mührünü (hash) ve bir teminat kilitler; süre dolunca zarfını açar. En yüksek açılan
+teklif kazanır: **%95'i işletmeye, %5'i Dropt kasasına** gider. Kaybedenin teminatı anında iade edilir.
+
+**Neden zincir?** Web2'de sunucu sahibi teklifleri görüp hile yapabilir; botlar son saniyede kopyalayabilir.
+Burada mühür aşamasında teklif tutarı hiçbir yerde yok — **uygulamanın kurucusu bile göremez**.
+
+**Neden Monad?** Commit-reveal her alıcı için 2 işlem demek. Yavaş ağlarda 60 saniyelik bir kapalı zarf
+ihalesi kullanılamaz; Monad'da mühür ve açılış ~300 ms'de onaylanıyor, aynı ihaleye gelen mühürler paralel işleniyor.
 
 ```
-contracts/DroptDutch.sol        ← tek kontrat
-contracts/out/DroptDutch.json   ← derlenmiş ABI + bytecode (Remix'siz deploy için)
-contracts/test/…test.mjs          ← 26 test (fiyat düşüşü, %95/%5, iade, aynı blokta oversell, yetki)
-app/page.tsx                      ← tek sayfa arayüz (Next.js 16 + Tailwind 4 + viem 2.58)
-app/dropt-artifact.ts           ← `npm run compile` üretir
+contracts/DroptSealed.sol            ← ana kontrat (commit-reveal)
+contracts/test/DroptSealed.test.mjs  ← 41 test (mühür, açılış, iade, %95/%5, aynı blokta 6 mühür + 6 açılış, yetki)
+contracts/DroptDutch.sol             ← önceki sürüm (düşen fiyat), referans için
+app/page.tsx                         ← tek sayfa arayüz (Next.js 16 + Tailwind 4 + viem 2.58)
+app/sealed-artifact.ts               ← `npm run compile` üretir (ABI + bytecode)
 ```
+
+## Akış
+
+| Faz | Kim | Kontrat | Arayüz |
+|-----|-----|---------|--------|
+| 1. Mühür | Alıcı | `commitBid(dropId, hash)` + teminat | Teklifi yaz → **Mühürlü Teklif Ver**. Gizli anahtar tarayıcıda üretilir, `localStorage`'a yazılır. Teminat = teklif + rastgele %5–35 pay (teminattan teklif tahmin edilemesin) |
+| 2. Açılış | Alıcı | `revealBid(dropId, tutar, anahtar)` | **Zarfı Aç** tek tık. Lider değişirse önceki lidere kilitli tutarı anında iade; fazla teminat iade |
+| 3. Sonuç | Herkes | `settleDrop(dropId)` | **İhaleyi Sonuçlandır** → %95 işletmeye, %5 kasaya |
+| — | Açmayan | `reclaimDeposit(dropId)` | Süre bitince teminatını geri alır |
+
+Mühür = `keccak256(abi.encodePacked(dropId, msg.sender, tutar, anahtar))`. İhale ve adres mühre dahil:
+başkasının mührünü kopyalamak işe yaramaz.
 
 ## Çalıştır
 
 ```bash
 npm install
-npm run dev          # http://localhost:3000
+npm run dev              # http://localhost:3000
+npm run compile          # kontratı derle → app/sealed-artifact.ts
+npm i -D ganache && npm run test:contract
 ```
 
-İsteğe bağlı `.env.local`:
+`.env.local`:
 
 ```bash
-NEXT_PUBLIC_DROPT_ADDRESS=0x...        # deploy edilen kontrat (yoksa arayüzden deploy/yapıştır)
-NEXT_PUBLIC_MONAD_RPC=https://...        # ÖZEL RPC — salonda public RPC rate-limit'e takılır!
-NEXT_PUBLIC_EXPLORER=https://testnet.monadvision.com   # explorer linkleri (varsayılan: testnet.monadexplorer.com)
+NEXT_PUBLIC_MONAD_RPC=https://monad-testnet.drpc.org   # public RPC salonda rate-limit'e takılıyor
+NEXT_PUBLIC_DROPT_SEALED_ADDRESS=0x...                  # yayınlanan DroptSealed (yoksa arayüzden yayınla)
 ```
 
-> Public RPC (`testnet-rpc.monad.xyz`) HTTP isteği başına ~5 istek/sn sınırı uyguluyor ve salondaki
-> herkes aynı IP'yi paylaşıyor. Demo öncesi Alchemy / QuickNode vb. bir Monad Testnet endpoint'i al ve
-> `NEXT_PUBLIC_MONAD_RPC` olarak ver. Özel RPC'de makbuz sorgusu 100 ms, public'te 250 ms aralıkla yapılır.
+## Deploy
 
-## Deploy — 2 dakika
+Arayüzde **Kontratı bağla → Kontratı yayınla** (MetaMask onayı; Hızlı Cüzdan açıksa onaysız). Adres tarayıcıya kaydedilir.
 
-**A) Arayüzden (en hızlı):** Cüzdan Bağla → "Kontratı Deploy Et (MetaMask)" → onayla. Adres tarayıcıya kaydedilir.
+## Demo (90 sn)
 
-**B) Remix:**
-1. remix.ethereum.org → `DroptDutch.sol` oluştur, `contracts/DroptDutch.sol` içeriğini yapıştır.
-2. Solidity Compiler → sürüm **0.8.28** (≥0.8.20 olur) → Advanced: optimizer açık (200), EVM **paris** → Compile.
-3. MetaMask'ta Monad Testnet: Chain ID **10143**, RPC `https://testnet-rpc.monad.xyz`, sembol **MON**,
-   explorer `https://testnet.monadexplorer.com` (arayüzdeki "Cüzdan Bağla" bunu otomatik ekler).
-4. Deploy & Run → Environment: **Injected Provider – MetaMask** → `DroptDutch` → Deploy → onayla.
-5. Adresi kopyala → arayüzde "0x… kontrat adresi" alanına yapıştır → **Kullan**.
-
-## Demo akışı (90 sn)
-
-Hazırlık (demodan önce): kontratı deploy et, **Hızlı Mod**'u aç, hızlı cüzdana ~2 MON yükle (0.1× ölçek),
-bir kez "Tek İlana Hücum" çalıştır ki alıcı cüzdanları fonlansın (Monad reserve kuralı yüzünden fonlama
-cüzdan başına ~2 sn sürer; sonraki hücumlar anlıktır).
+Hazırlık: kontratı yayınla, Hızlı Cüzdan'ı aç ve ~2 MON yükle (0.1× ölçek).
 
 | sn | Ne gösterilir |
 |----|---------------|
-| 0–10 | Üstteki 3 kart: problem + çözüm |
-| 10–25 | "Taze Fazla Aç" + "Akşam 18:00 Fırsatı Aç" → kartlarda fiyat canlı düşer |
-| 25–40 | "Şimdi Kap" → toast: `Kapıldı! 4xx ms • 0,0xx MON • %95 İşletme / %5 Platform` |
-| 40–65 | "Tek İlana Hücum": 6 alıcı aynı blokta → N ✓, gerisi ✗ (oversell imkânsız). "Paralel Hücum": farklı ilanlar, tek blok |
-| 65–80 | Header: Uygulama Geliri, Ort. Onay ms. Akıştan bir tx'i explorer'da aç |
-| 80–90 | Kapanış |
+| 0–15 | Problem: Web2 ihalede sunucu teklifleri görür. Çözüm: mühür |
+| 15–35 | **Akşam 18:00 ihalesi aç** → teklif yaz → **Mühürlü Teklif Ver**: "kimse göremez" rozeti, ~300 ms. Zincir kaydında yalnızca teminat görünür |
+| 35–70 | **Kapalı zarf hücumunu başlat**: 6 alıcı aynı blokta mühürler, süre dolunca aynı blokta açar, kazanan ve %95/%5 dağıtım ekranda |
+| 70–90 | Header: kasa, hacim, ortalama onay ms. Bir tx'i explorer'da aç |
 
 ## Monad'a özel notlar
 
-- **Paralel yürütme:** `buyNow` yalnızca `lots[lotId]` slotlarına yazar; global sayaç, global kilit
-  (ReentrancyGuard) yok. Kasa ayrı bir storage değişkeni değil, kontratın MON bakiyesi (`treasuryBalance()`).
-- **Reserve balance kuralı:** 10 MON altındaki bir EOA, son 3 blokta başka tx gönderdiyse değer taşıyan
-  tx'i revert olur. Arayüz aynı cüzdandan ardışık alımları otomatik 4 blok sıraya alır; hücumda her alıcı
-  ayrı cüzdandır.
-- **Gas limit üzerinden ücret:** Monad gas limit'i ücretlendirir; alım için gas Monad'da tahmin edilip ×1.3 verilir.
+- **Paralel yürütme:** `commitBid` yalnızca `commitments[ihale][adres]` ve `deposits[ihale][adres]` slotlarına yazar;
+  global sayaç, global kilit yok. Aynı ihaleye aynı blokta gelen mühürler bile ortak slot paylaşmaz.
+  Global yazım (`treasuryBalance`) yalnızca `settleDrop`'ta, ihale başına bir kez.
+- **Reserve balance kuralı:** 10 MON altındaki bir EOA, son 3 blokta başka tx gönderdiyse değer taşıyan tx'i revert olur.
+  Arayüz aynı cüzdandan ardışık teminatları otomatik 4 blok sıraya alır; hücumda her alıcı ayrı cüzdandır.
+- **Gas limit üzerinden ücret:** Monad gas limit'i ücretlendirir; gas tahmin edilip dar verilir.
+- **Ödeme güvenliği:** İadeler 50k gas sınırıyla gönderilir; başarısız olursa `pendingWithdrawals`'a yazılır
+  (kötü niyetli bir alıcı başkasının açılışını ya da sonuçlandırmayı kilitleyemez).

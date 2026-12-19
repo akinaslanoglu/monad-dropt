@@ -7,8 +7,8 @@ const body = DM_Sans({ variable: "--font-body", subsets: ["latin", "latin-ext"] 
 const mono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin", "latin-ext"] });
 
 export const metadata: Metadata = {
-  title: "Dropt — Fiyat her saniye düşüyor",
-  description: "Monad Testnet üzerinde düşen fiyatlı anlık gıda borsası. İlk basan kapar.",
+  title: "Dropt — Kapalı zarf ihalesi, Monad üzerinde",
+  description: "Elde kalan gıda için commit-reveal mühürlü teklif ihalesi. Teklifleri kurucu bile göremez. Monad Testnet.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
