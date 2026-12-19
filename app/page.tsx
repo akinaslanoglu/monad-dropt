@@ -206,6 +206,16 @@ function humanError(e: unknown): string {
   return e instanceof BaseError ? e.shortMessage : msg;
 }
 
+/** Kullanıcıya gösterilecek ayrıntılı hata metni (MetaMask/RPC mesajı dahil). */
+function errorDetail(e: unknown): string {
+  const base = humanError(e);
+  if (e instanceof BaseError) {
+    const extra = [e.details, e.walk()?.message].filter((x): x is string => !!x && !base.includes(x));
+    return extra.length ? `${base} — ${extra[0].slice(0, 220)}` : base;
+  }
+  return base;
+}
+
 /* ─── Gönderim katmanı: ölçüm + Monad reserve balance koruması ─── */
 
 const lastBlockOf = new Map<string, bigint>();
@@ -675,19 +685,40 @@ export default function Page() {
   };
 
   /* ─── Deploy (tek tık, MetaMask) ─── */
+  /** MetaMask'ın gerçekten Monad Testnet'te olduğundan emin ol (state'e güvenmeden). */
+  const ensureChain = async () => {
+    const w = walletRef.current;
+    if (!w) throw new Error("Cüzdan bağlı değil");
+    const id = await w.getChainId();
+    if (id !== CHAIN.id) {
+      await switchChain();
+      const id2 = await w.getChainId();
+      if (id2 !== CHAIN.id) throw new Error(`MetaMask şu an chain ${id2} üzerinde; Monad Testnet'e (10143) geç.`);
+    }
+    setWalletChainId(CHAIN.id);
+  };
+
   const deploy = async () => {
     if (!account || !walletRef.current) return toast("err", "Önce MetaMask'ı bağla");
     if (wrongChain) return toast("err", "Yanlış ağ", "Monad Testnet'e geç.");
     setBusy("deploy");
     try {
-      const hash = await walletRef.current.deployContract({ abi: DROPT_ABI, bytecode: DROPT_BYTECODE, account, chain: CHAIN });
+      const w = walletRef.current;
+      await ensureChain();
+      // Gas'ı biz tahmin edip veriyoruz: MetaMask'ın kendi tahmini public RPC limitine takılmasın
+      let gas = 1_400_000n;
+      try {
+        gas = ((await publicClient.estimateGas({ account, data: DROPT_BYTECODE })) * 12n) / 10n;
+      } catch {}
+      const hash = await w.deployContract({ abi: DROPT_ABI, bytecode: DROPT_BYTECODE, account, chain: CHAIN, gas });
       const { receipt, ms } = await confirm(hash, performance.now(), account);
       if (!receipt.contractAddress) throw new Error("Kontrat adresi alınamadı");
       localStorage.setItem(LS.contract, receipt.contractAddress);
       setContract(receipt.contractAddress);
       toast("ok", `Kontrat yayında • ${ms}ms`, receipt.contractAddress);
     } catch (e) {
-      toast("err", "Deploy başarısız", humanError(e));
+      console.error("Deploy hatası:", e);
+      toast("err", "Deploy başarısız", errorDetail(e));
     } finally {
       setBusy(null);
     }
@@ -748,7 +779,8 @@ export default function Page() {
       toast("ok", `İlan açıldı ${ids.join(", ")} • ${avg}ms`, items.map((i) => i.title).join(" · "));
       refresh();
     } catch (e) {
-      toast("err", "İlan açılamadı", humanError(e));
+      console.error("İlan hatası:", e);
+      toast("err", "İlan açılamadı", errorDetail(e));
     } finally {
       setBusy(null);
     }
@@ -822,7 +854,8 @@ export default function Page() {
       }
       refresh();
     } catch (e) {
-      toast("err", "Alım başarısız", humanError(e));
+      console.error("Alım hatası:", e);
+      toast("err", "Alım başarısız", errorDetail(e));
     } finally {
       setPendingLots((p) => ({ ...p, [key]: false }));
     }
@@ -888,7 +921,8 @@ export default function Page() {
       toast("ok", `Hızlı cüzdan yüklendi • ${ms}ms`, `${topUp} MON → ${short(b.address)}`);
       refresh();
     } catch (e) {
-      toast("err", "Yükleme başarısız", humanError(e));
+      console.error("Yükleme hatası:", e);
+      toast("err", "Yükleme başarısız", errorDetail(e));
     } finally {
       setBusy(null);
     }
