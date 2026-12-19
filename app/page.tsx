@@ -44,8 +44,8 @@ const ENV_CONTRACT = process.env.NEXT_PUBLIC_DROPT_ADDRESS ?? "";
 
 // Public RPC HTTP isteği başına rate-limit uygular (~5 istek/sn) → seyrek ama batch'li sorgu.
 // Özel RPC (Alchemy/QuickNode vb.) verilirse makbuzlar 100ms'de bir sorgulanır.
-const POLL_MS = CUSTOM_RPC ? 100 : 250; // makbuz sorgu aralığı = onay süresi ölçüm hassasiyeti
-const REFRESH_MS = 2000; // ilanlar + bakiyeler + event'ler: tek HTTP batch
+const POLL_MS = 250; // makbuz sorgu aralığı = onay süresi ölçüm hassasiyeti
+const REFRESH_MS = 3000; // ilanlar + bakiyeler + event'ler: tek HTTP batch
 const PRICE_SAFETY_SEC = 4n; // fiyatı 4 sn önceki (daha yüksek) değerden gönder; fazlası kontratta anında iade
 const RESERVE_GAP_BLOCKS = 4n; // Monad reserve balance kuralı: aynı cüzdandan değer transferleri arası ≥ k(3) blok
 
