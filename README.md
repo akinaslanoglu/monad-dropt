@@ -1,8 +1,8 @@
-# Dropt — Kapalı Zarf Gıda İhalesi (Monad Blitz Kayseri)
+# Dropt — Tükenmiş Parçaların Kapalı Zarf Müzayedesi (Monad Blitz Kayseri)
 
-Fırın, kafe ve restoranların elinde kalan ürünler **commit-reveal mühürlü teklif ihalesiyle** satılır.
+Üretimi bitmiş kulaklıklar, saatler, kameralar ve koleksiyon parçaları **commit-reveal mühürlü teklif ihalesiyle** satılır.
 Alıcı önce teklifinin mührünü (hash) ve bir teminat kilitler; süre dolunca zarfını açar. En yüksek açılan
-teklif kazanır: **%95'i işletmeye, %5'i Dropt kasasına** gider. Kaybedenin teminatı anında iade edilir.
+teklif kazanır: **%95'i satıcıya, %5'i Dropt kasasına** gider. Kaybedenin teminatı anında iade edilir.
 
 **Neden zincir?** Web2'de sunucu sahibi teklifleri görüp hile yapabilir; botlar son saniyede kopyalayabilir.
 Burada mühür aşamasında teklif tutarı hiçbir yerde yok — **uygulamanın kurucusu bile göremez**.
@@ -14,17 +14,30 @@ ihalesi kullanılamaz; Monad'da mühür ve açılış ~300 ms'de onaylanıyor, a
 contracts/DroptSealed.sol            ← ana kontrat (commit-reveal)
 contracts/test/DroptSealed.test.mjs  ← 41 test (mühür, açılış, iade, %95/%5, aynı blokta 6 mühür + 6 açılış, yetki)
 contracts/DroptDutch.sol             ← önceki sürüm (düşen fiyat), referans için
-app/page.tsx                         ← tek sayfa arayüz (Next.js 16 + Tailwind 4 + viem 2.58)
+app/page.tsx                         ← menülü arayüz ve zincir mantığı (Next.js 16 + Tailwind 4 + viem 2.58)
+app/lots.tsx                         ← lot başlığı biçimi, kategoriler, gravürler, örnek lotlar
 app/sealed-artifact.ts               ← `npm run compile` üretir (ABI + bytecode)
 ```
+
+## Menüler
+
+| Menü | Adres | Ne var |
+|------|-------|--------|
+| Yeni lot ekle | `#yeni` | Parça, kategori, kondisyon, taban fiyat, süreler; sunum için dört örnek lot |
+| Müzayede salonu | `#salon` | Kürsüdeki lot, diğer açık lotlar, kategori filtresi, arama |
+| Geçmiş satışlar | `#arsiv` | Sonuçlanan lotlar ve çekiç fiyatları |
+| Tekliflerim / Sattıklarım / Cüzdan | `#teklif` `#satis` `#cuzdan` | Açılması gereken zarflar, kendi lotların, MetaMask ve hızlı cüzdan |
+| Kurallar ve kontrat / Zincir kaydı / Canlı gösteri | `#nasil` `#kayit` `#gosteri` | İşleyiş, işlem listesi, çok alıcılı demo |
+
+Kontratta yalnızca `title` alanı olduğu için kategori ve kondisyon başlıkta taşınır: `Ad • Detay • Kondisyon • Kategori`.
 
 ## Akış
 
 | Faz | Kim | Kontrat | Arayüz |
 |-----|-----|---------|--------|
-| 1. Mühür | Alıcı | `commitBid(dropId, hash)` + teminat | Teklifi yaz → **Mühürlü Teklif Ver**. Gizli anahtar tarayıcıda üretilir, `localStorage`'a yazılır. Teminat = teklif + rastgele %5–35 pay (teminattan teklif tahmin edilemesin) |
-| 2. Açılış | Alıcı | `revealBid(dropId, tutar, anahtar)` | **Zarfı Aç** tek tık. Lider değişirse önceki lidere kilitli tutarı anında iade; fazla teminat iade |
-| 3. Sonuç | Herkes | `settleDrop(dropId)` | **İhaleyi Sonuçlandır** → %95 işletmeye, %5 kasaya |
+| 1. Mühür | Alıcı | `commitBid(dropId, hash)` + teminat | Teklifi yaz → **Teklifi mühürle**. Gizli anahtar tarayıcıda üretilir, `localStorage`'a yazılır. Teminat = teklif + rastgele %5–35 pay (teminattan teklif tahmin edilemesin) |
+| 2. Açılış | Alıcı | `revealBid(dropId, tutar, anahtar)` | **Zarfımı aç** tek tık. Lider değişirse önceki lidere kilitli tutarı anında iade; fazla teminat iade |
+| 3. Sonuç | Herkes | `settleDrop(dropId)` | **Çekici indir** → %95 satıcıya, %5 kasaya |
 | — | Açmayan | `reclaimDeposit(dropId)` | Süre bitince teminatını geri alır |
 
 Mühür = `keccak256(abi.encodePacked(dropId, msg.sender, tutar, anahtar))`. İhale ve adres mühre dahil:
@@ -48,7 +61,7 @@ NEXT_PUBLIC_DROPT_SEALED_ADDRESS=0x...                  # yayınlanan DroptSeale
 
 ## Deploy
 
-Arayüzde **Kontratı bağla → Kontratı yayınla** (MetaMask onayı; Hızlı Cüzdan açıksa onaysız). Adres tarayıcıya kaydedilir.
+Salonda **Salonu aç → Kontratı yayınla** (MetaMask onayı; Hızlı Cüzdan açıksa onaysız). Adres tarayıcıya kaydedilir.
 
 ## Demo (90 sn)
 
@@ -57,9 +70,9 @@ Hazırlık: kontratı yayınla, Hızlı Cüzdan'ı aç ve ~2 MON yükle (0.1× �
 | sn | Ne gösterilir |
 |----|---------------|
 | 0–15 | Problem: Web2 ihalede sunucu teklifleri görür. Çözüm: mühür |
-| 15–35 | **Akşam 18:00 ihalesi aç** → teklif yaz → **Mühürlü Teklif Ver**: "kimse göremez" rozeti, ~300 ms. Zincir kaydında yalnızca teminat görünür |
-| 35–70 | **Kapalı zarf hücumunu başlat**: 6 alıcı aynı blokta mühürler, süre dolunca aynı blokta açar, kazanan ve %95/%5 dağıtım ekranda |
-| 70–90 | Header: kasa, hacim, ortalama onay ms. Bir tx'i explorer'da aç |
+| 15–35 | **Yeni lot ekle → Dört örnek lot aç** → teklif yaz → **Teklifi mühürle**: ~300 ms. Zincir kaydında yalnızca teminat görünür |
+| 35–70 | **Canlı gösteri → Gösteriyi başlat**: 6 alıcı aynı blokta mühürler, süre dolunca aynı blokta açar, kazanan ve %95/%5 dağıtım ekranda |
+| 70–90 | Üst bar: satılan toplam, ortalama onay ms. Zincir kaydından bir tx'i explorer'da aç |
 
 ## Monad'a özel notlar
 

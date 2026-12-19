@@ -1,20 +1,21 @@
 import type { Metadata } from "next";
-import { Bricolage_Grotesque, DM_Sans, Geist_Mono } from "next/font/google";
+import { Abril_Fatface, Courier_Prime, Libre_Franklin } from "next/font/google";
 import "./globals.css";
 
-const display = Bricolage_Grotesque({ variable: "--font-display-face", subsets: ["latin", "latin-ext"], weight: ["600", "700", "800"] });
-const body = DM_Sans({ variable: "--font-body", subsets: ["latin", "latin-ext"] });
-const mono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin", "latin-ext"] });
+// Eski mezat afişi (kalın Didone), daktilo lot etiketi, okunaklı gövde
+const display = Abril_Fatface({ variable: "--font-display-face", subsets: ["latin", "latin-ext"], weight: "400" });
+const body = Libre_Franklin({ variable: "--font-body", subsets: ["latin", "latin-ext"] });
+const ticket = Courier_Prime({ variable: "--font-ticket", subsets: ["latin", "latin-ext"], weight: ["400", "700"] });
 
 export const metadata: Metadata = {
-  title: "Dropt — Kapalı zarf ihalesi, Monad üzerinde",
-  description: "Elde kalan gıda için commit-reveal mühürlü teklif ihalesi. Teklifleri kurucu bile göremez. Monad Testnet.",
+  title: "Dropt: Tükenmiş parçaların kapalı zarf müzayedesi",
+  description: "Üretimi bitmiş kulaklıklar, saatler, kameralar ve koleksiyon parçaları. Teklifler mühürlü, kurucu bile göremez. Monad Testnet.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="tr" className={`${display.variable} ${body.variable} ${mono.variable} h-full antialiased`}>
-      <body className="min-h-full bg-bg text-cream">{children}</body>
+    <html lang="tr" className={`${display.variable} ${body.variable} ${ticket.variable} h-full antialiased`}>
+      <body className="min-h-full">{children}</body>
     </html>
   );
 }

@@ -1,21 +1,47 @@
 @import "tailwindcss";
 
+/* Mezat salonu: yeşil çuha, pirinç, katalog kâğıdı, damga kırmızısı */
 @theme inline {
   --font-sans: var(--font-body);
   --font-display: var(--font-display-face);
-  --font-mono: var(--font-geist-mono);
-  --color-bg: #17120f;
-  --color-card: #221b17;
-  --color-line: #3a2f29;
-  --color-cream: #f4ead9;
-  --color-muted: #a3958a;
-  --color-accent: #f7a34b;
-  --color-leaf: #9fd49a;
+  --font-mono: var(--font-ticket);
+}
+
+@theme {
+  --color-paper: #dfe3d2;
+  --color-sheet: #f4f4ea;
+  --color-ink: #1b251f;
+  --color-soft: #535d54;
+  --color-rule: #b3b9a2;
+  --color-felt: #173d31;
+  --color-felt-deep: #0e2a21;
+  --color-brass: #d2a94c;
+  --color-stamp: #a12a1b;
 }
 
 html,
 body {
-  background: #17120f;
-  color: #f4ead9;
+  background: var(--color-paper);
+  color: var(--color-ink);
   font-family: var(--font-body), system-ui, sans-serif;
+}
+
+button:not(:disabled),
+summary,
+select {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-brass);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
