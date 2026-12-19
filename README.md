@@ -13,7 +13,6 @@ ihalesi kullanılamaz; Monad'da mühür ve açılış ~300 ms'de onaylanıyor, a
 ```
 contracts/DroptSealed.sol            ← ana kontrat (commit-reveal)
 contracts/test/DroptSealed.test.mjs  ← 41 test (mühür, açılış, iade, %95/%5, aynı blokta 6 mühür + 6 açılış, yetki)
-contracts/DroptDutch.sol             ← önceki sürüm (düşen fiyat), referans için
 app/page.tsx                         ← menülü arayüz ve zincir mantığı (Next.js 16 + Tailwind 4 + viem 2.58)
 app/lots.tsx                         ← lot başlığı biçimi, kategoriler, gravürler, örnek lotlar
 app/sealed-artifact.ts               ← `npm run compile` üretir (ABI + bytecode)
@@ -23,11 +22,11 @@ app/sealed-artifact.ts               ← `npm run compile` üretir (ABI + byteco
 
 | Menü | Adres | Ne var |
 |------|-------|--------|
-| Yeni lot ekle | `#yeni` | Parça, kategori, kondisyon, taban fiyat, süreler; sunum için dört örnek lot |
+| Yeni lot ekle | `#yeni` | Parça, kategori, kondisyon, taban fiyat, süreler |
 | Müzayede salonu | `#salon` | Kürsüdeki lot, diğer açık lotlar, kategori filtresi, arama |
 | Geçmiş satışlar | `#arsiv` | Sonuçlanan lotlar ve çekiç fiyatları |
 | Tekliflerim / Sattıklarım / Cüzdan | `#teklif` `#satis` `#cuzdan` | Açılması gereken zarflar, kendi lotların, MetaMask ve hızlı cüzdan |
-| Kurallar ve kontrat / Zincir kaydı / Canlı gösteri | `#nasil` `#kayit` `#gosteri` | İşleyiş, işlem listesi, çok alıcılı demo |
+| Kurallar ve kontrat / Gösteri ve zincir kaydı | `#nasil` `#gosteri` | İşleyiş; çok alıcılı demo, örnek lotlar, işlem listesi |
 
 Kontratta yalnızca `title` alanı olduğu için kategori ve kondisyon başlıkta taşınır: `Ad • Detay • Kondisyon • Kategori`.
 
@@ -70,8 +69,8 @@ Hazırlık: kontratı yayınla, Hızlı Cüzdan'ı aç ve ~2 MON yükle (0.1× �
 | sn | Ne gösterilir |
 |----|---------------|
 | 0–15 | Problem: Web2 ihalede sunucu teklifleri görür. Çözüm: mühür |
-| 15–35 | **Yeni lot ekle → Dört örnek lot aç** → teklif yaz → **Teklifi mühürle**: ~300 ms. Zincir kaydında yalnızca teminat görünür |
-| 35–70 | **Canlı gösteri → Gösteriyi başlat**: 6 alıcı aynı blokta mühürler, süre dolunca aynı blokta açar, kazanan ve %95/%5 dağıtım ekranda |
+| 15–35 | **Gösteri ve zincir kaydı → Dört örnek lot aç** → teklif yaz → **Teklifi mühürle**: ~300 ms. Zincir kaydında yalnızca teminat görünür |
+| 35–70 | **Gösteri ve zincir kaydı → Gösteriyi başlat**: 6 alıcı aynı blokta mühürler, süre dolunca aynı blokta açar, kazanan ve %95/%5 dağıtım ekranda |
 | 70–90 | Üst bar: satılan toplam, ortalama onay ms. Zincir kaydından bir tx'i explorer'da aç |
 
 ## Monad'a özel notlar
@@ -83,7 +82,8 @@ Hazırlık: kontratı yayınla, Hızlı Cüzdan'ı aç ve ~2 MON yükle (0.1× �
   Arayüz aynı cüzdandan ardışık teminatları otomatik 4 blok sıraya alır; hücumda her alıcı ayrı cüzdandır.
 - **Gas limit üzerinden ücret:** Monad gas limit'i ücretlendirir; gas tahmin edilip dar verilir.
 - **Ödeme güvenliği:** İadeler 50k gas sınırıyla gönderilir; başarısız olursa `pendingWithdrawals`'a yazılır
-  (kötü niyetli bir alıcı başkasının açılışını ya da sonuçlandırmayı kilitleyemez).
+  (kötü niyetli bir alıcı başkasının açılışını ya da sonuçlandırmayı kilitleyemez). Arayüz bekleyen tutarı gösterir, **Cüzdanıma çek** ile alınır.
+- **Olay taraması:** Ücretsiz RPC'ler tek `getLogs` sorgusunda 100 blok verir; arayüz geçmişi 100'er blokluk parçalarla tarar.
 
 ## Ekip
 

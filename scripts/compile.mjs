@@ -1,6 +1,5 @@
-// Kontratları derler ve ABI + bytecode dosyalarını üretir.
+// Kontratı derler ve ABI + bytecode dosyalarını üretir.
 //   DroptSealed.sol → app/sealed-artifact.ts (SEALED_ABI, SEALED_BYTECODE)  ← arayüzün kullandığı
-//   DroptDutch.sol  → app/dropt-artifact.ts  (DROPT_ABI, DROPT_BYTECODE)    ← önceki sürüm (düşen fiyat)
 // Kullanım: npm run compile
 import fs from "node:fs";
 import path from "node:path";
@@ -43,4 +42,3 @@ export const ${prefix}_BYTECODE = "${bytecode}" as const;
 }
 
 build("DroptSealed", "sealed-artifact.ts", "SEALED");
-build("DroptDutch", "dropt-artifact.ts", "DROPT");
