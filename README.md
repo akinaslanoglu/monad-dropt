@@ -61,7 +61,7 @@ kendiliğinden açılır, değilse kartlardaki "Müzayedeyi başlat" ile MetaMas
 `.env.local`:
 
 ```bash
-NEXT_PUBLIC_MONAD_RPC=https://monad-testnet.drpc.org   # public RPC salonda rate-limit'e takılıyor
+NEXT_PUBLIC_MONAD_RPC=https://...                       # isteğe bağlı: kendi RPC'n ilk denenir, düşerse herkese açık olanlara geçilir
 NEXT_PUBLIC_DROPT_SEALED_ADDRESS=0x...                  # yayınlanan DroptSealed (yoksa arayüzden yayınla)
 ```
 

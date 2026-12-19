@@ -8,6 +8,7 @@ import {
   bytesToHex,
   createPublicClient,
   createWalletClient,
+  fallback,
   custom,
   decodeErrorResult,
   encodeFunctionData,
@@ -43,9 +44,13 @@ declare global {
 /** Her müzayede: 20 sn mühürlü teklif + 20 sn zarf açma. */
 const LOT_SECONDS = 20n;
 const CUSTOM_RPC = process.env.NEXT_PUBLIC_MONAD_RPC || "";
-const RPC_URL = CUSTOM_RPC || monadTestnet.rpcUrls.default.http[0];
-// Chain ID 10143 — özel RPC verildiyse MetaMask'a da o eklenir
-const CHAIN = defineChain({ ...monadTestnet, rpcUrls: { default: { http: [RPC_URL] } } });
+/** Anahtarsız Monad Testnet RPC'leri: hepsi zaman zaman hız sınırına takılıyor, o yüzden sırayla denenir. */
+const PUBLIC_RPCS = ["https://rpc-testnet.monadinfra.com", "https://testnet-rpc.monad.xyz", "https://monad-testnet.drpc.org"];
+// Yerel zincirde yedek yok: yoksa istekler gerçek testnet'e kaçar
+const IS_LOCAL_RPC = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/i.test(CUSTOM_RPC);
+const RPC_URLS = IS_LOCAL_RPC ? [CUSTOM_RPC] : [...new Set([CUSTOM_RPC, ...PUBLIC_RPCS].filter(Boolean))];
+// Chain ID 10143 — özel RPC verildiyse MetaMask'a da ilk o eklenir
+const CHAIN = defineChain({ ...monadTestnet, rpcUrls: { default: { http: RPC_URLS } } });
 const EXPLORER = (process.env.NEXT_PUBLIC_EXPLORER || monadTestnet.blockExplorers.default.url).replace(/\/$/, "");
 const ENV_CONTRACT = process.env.NEXT_PUBLIC_DROPT_SEALED_ADDRESS ?? "";
 /** `npm run local` ile açıldıysa yerel musluk adresi gelir: yerel gösteri modu. */
@@ -135,7 +140,11 @@ type Actor = { kind: "mm"; address: Address } | { kind: "local"; account: Privat
 
 const publicClient = createPublicClient({
   chain: CHAIN,
-  transport: http(RPC_URL, { batch: { batchSize: 100, wait: 8 }, retryCount: 3, retryDelay: 200 }),
+  // Her adres bir kez denenir, hata verirse hemen sıradakine geçilir; hepsi düşerse baştan 3 kez daha
+  transport: fallback(
+    RPC_URLS.map((url) => http(url, { batch: { batchSize: 100, wait: 8 }, retryCount: 0 })),
+    { retryCount: 3, retryDelay: 200 },
+  ),
   pollingInterval: POLL_MS,
   cacheTime: POLL_MS,
 });
