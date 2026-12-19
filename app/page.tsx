@@ -296,15 +296,38 @@ async function sendLocal(
 async function sendTx(actor: Actor, wallet: WalletClient | null, req: { to: Address; data?: Hex; value?: bigint; gas?: bigint }) {
   if (actor.kind === "mm") {
     if (!wallet) throw new Error("Cüzdan bağlı değil");
-    const hash = await wallet.sendTransaction({
-      account: actor.address,
-      chain: CHAIN,
-      to: req.to,
-      data: req.data,
-      value: req.value,
-      gas: req.gas,
-    });
-    return { hash, t0: performance.now(), from: actor.address }; // ölçüm: MetaMask yayınladığı an
+    // Gas ve ücretleri kendi RPC'mizden önceden doldur: yoksa viem bunları MetaMask'in
+    // RPC'sinden (eth_getBlockByNumber / eth_estimateGas) sorar, o da sık sık 429 döner.
+    const [fees, gas] = await Promise.all([
+      getFees(true),
+      req.gas ??
+        publicClient
+          .estimateGas({ account: actor.address, to: req.to, data: req.data, value: req.value })
+          .then((g) => (g * 125n) / 100n),
+    ]);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const hash = await wallet.sendTransaction({
+          account: actor.address,
+          chain: CHAIN,
+          to: req.to,
+          data: req.data,
+          value: req.value,
+          gas,
+          maxFeePerGas: fees.maxFeePerGas,
+          maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+        });
+        return { hash, t0: performance.now(), from: actor.address }; // ölçüm: MetaMask yayınladığı an
+      } catch (e) {
+        // MetaMask'in RPC'si hız sınırına takıldıysa kısa bekleyip yeniden dene
+        const msg = e instanceof Error ? e.message : String(e);
+        if (attempt < 3 && /rate limit|exceeds defined limit|429/i.test(msg)) {
+          await sleep(1500 * (attempt + 1));
+          continue;
+        }
+        throw e;
+      }
+    }
   }
   const gas =
     req.gas ??
