@@ -2007,7 +2007,12 @@ export default function Page() {
             <div className="grid items-start gap-6 lg:grid-cols-2">
               <section className={PANEL}>
                 <h2 className="text-lg font-bold">MetaMask</h2>
-                {account ? (
+                {IS_LOCAL ? (
+                  <p className="mt-1 text-soft">
+                    Bu sayfa yerel test zincirinde çalışıyor; MetaMask&apos;taki gerçek testnet MON&apos;u burada görünmez ve kullanılmaz. Teklifleri
+                    otomatik dolan hızlı cüzdan verir. MetaMask ile gerçek testnet için <span className="font-mono">npm run dev</span> sürümünü aç.
+                  </p>
+                ) : account ? (
                   <>
                     <div className="mt-3 font-display text-4xl tabular-nums">{mmBal !== null ? `${mon(mmBal, 2)} MON` : "…"}</div>
                     <a href={addrUrl(account)} target="_blank" rel="noreferrer" className="mt-2 inline-block font-mono text-sm underline hover:text-stamp">
@@ -2040,6 +2045,9 @@ export default function Page() {
                     <button onClick={copyBurner} className="mt-2 text-sm underline hover:text-stamp">
                       <span className="font-mono">{short(burner.address)}</span> adresini kopyala
                     </button>
+                    {IS_LOCAL ? (
+                      <p className="mt-4 text-sm text-soft">Yerel test MON&apos;u kendiliğinden yüklenir.</p>
+                    ) : (
                     <div className="mt-4 flex flex-wrap gap-2">
                       <input value={topUp} onChange={(e) => setTopUp(e.target.value)} className={`${INPUT} max-w-20 text-right font-mono`} aria-label="Yüklenecek MON" />
                       <button onClick={fundBurner} disabled={!!busy} className={BTN_INK}>
@@ -2049,6 +2057,7 @@ export default function Page() {
                         {busy === "sweep" ? "Gönderiliyor…" : "Geri gönder"}
                       </button>
                     </div>
+                    )}
                   </>
                 )}
               </section>
