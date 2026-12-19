@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import ganache from "ganache";
 import { createPublicClient, createWalletClient, http as viemHttp, isAddress, parseEther } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -94,7 +95,9 @@ http
   .listen(FAUCET_PORT);
 
 // Uygulama: yerel zincire bağlı geliştirme sunucusu
-const app = spawn("npx", ["next", "dev", "-p", String(APP_PORT)], {
+// npx yerine next'i doğrudan node ile çalıştır: Windows'ta spawn("npx") bulunamıyor (ENOENT)
+const nextBin = fileURLToPath(new URL("node_modules/next/dist/bin/next", root));
+const app = spawn(process.execPath, [nextBin, "dev", "-p", String(APP_PORT)], {
   cwd: root,
   stdio: "inherit",
   env: {
