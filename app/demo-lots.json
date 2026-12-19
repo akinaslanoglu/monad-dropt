@@ -1,0 +1,38 @@
+{
+  "_": "Yerel gösteri lotları. scripts/local.mjs zincire yazar; arayüz henüz açılmamış olanları 'Yakında' / 'Başlat' kartı olarak gösterir. start: 'now' = zincir açılınca, 'HH:MM' = o saatte, 'manual' = Başlat düğmesiyle.",
+  "lots": [
+    {
+      "key": "pc",
+      "name": "Apple Macintosh 128K",
+      "detail": "İlk Mac, 1984, orijinal klavye ve faresiyle",
+      "condition": "Kullanılmış, çalışıyor",
+      "category": "Diğer",
+      "min": "1",
+      "commit": 7200,
+      "reveal": 20,
+      "start": "now"
+    },
+    {
+      "key": "phone",
+      "name": "Nokia 8110",
+      "detail": "Muz telefon, 1996, kutusuyla",
+      "condition": "Kutusu açılmamış",
+      "category": "Diğer",
+      "min": "0.5",
+      "commit": 20,
+      "reveal": 20,
+      "start": "16:30"
+    },
+    {
+      "key": "manual",
+      "name": "Sony Walkman TPS-L2",
+      "detail": "İlk Walkman, 1979",
+      "condition": "Çok temiz",
+      "category": "Müzik",
+      "min": "0.3",
+      "commit": 20,
+      "reveal": 20,
+      "start": "manual"
+    }
+  ]
+}

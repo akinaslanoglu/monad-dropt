@@ -29,6 +29,7 @@ import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 
 import { defineChain } from "viem";
 import { monadTestnet } from "viem/chains";
 import { SEALED_ABI, SEALED_BYTECODE } from "./sealed-artifact";
+import demoLots from "./demo-lots.json";
 import { CATEGORIES, CONDITIONS, Engraving, SAMPLES, lotTitle, parseLot, type Category, type Condition } from "./lots";
 
 declare global {
@@ -47,6 +48,11 @@ const RPC_URL = CUSTOM_RPC || monadTestnet.rpcUrls.default.http[0];
 const CHAIN = defineChain({ ...monadTestnet, rpcUrls: { default: { http: [RPC_URL] } } });
 const EXPLORER = (process.env.NEXT_PUBLIC_EXPLORER || monadTestnet.blockExplorers.default.url).replace(/\/$/, "");
 const ENV_CONTRACT = process.env.NEXT_PUBLIC_DROPT_SEALED_ADDRESS ?? "";
+/** `npm run local` ile açıldıysa yerel musluk adresi gelir: yerel gösteri modu. */
+const FAUCET = process.env.NEXT_PUBLIC_DROPT_FAUCET ?? "";
+const IS_LOCAL = !!FAUCET;
+type DemoLot = { key: string; name: string; detail: string; condition: Condition; category: Category; min: string; commit: number; reveal: number; start: string };
+const DEMO_LOTS = (demoLots.lots as DemoLot[]).map((l) => ({ ...l, title: lotTitle(l) }));
 
 const POLL_MS = 250; // makbuz sorgu aralığı = onay süresi ölçüm hassasiyeti
 const REFRESH_MS = 3000; // ihaleler + bakiyeler + event'ler: tek HTTP batch
@@ -570,15 +576,35 @@ export default function Page() {
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 250);
     const saved = localStorage.getItem(LS.contract) ?? "";
-    setContract(isAddress(saved) ? saved : isAddress(ENV_CONTRACT) ? (ENV_CONTRACT as Address) : null);
-    const pk = localStorage.getItem(LS.burner) as Hex | null;
+    if (IS_LOCAL && isAddress(ENV_CONTRACT)) setContract(ENV_CONTRACT as Address);
+    else setContract(isAddress(saved) ? saved : isAddress(ENV_CONTRACT) ? (ENV_CONTRACT as Address) : null);
+    let pk = localStorage.getItem(LS.burner) as Hex | null;
+    if (!pk && IS_LOCAL) {
+      pk = generatePrivateKey();
+      localStorage.setItem(LS.burner, pk);
+    }
     if (pk) setBurner(privateKeyToAccount(pk));
-    setFastMode(!!pk && localStorage.getItem(LS.fast) === "1");
+    setFastMode(!!pk && (IS_LOCAL || localStorage.getItem(LS.fast) === "1"));
     const sc = Number(localStorage.getItem(LS.scale));
     if (SCALES.includes(sc)) setScale(sc);
     return () => clearInterval(id);
   }, []);
 
+  /* ─── Yerel gösteri: zincir her açılışta sıfırdan başlar ─── */
+  useEffect(() => {
+    if (!IS_LOCAL) return;
+    publicClient
+      .getBlock({ blockNumber: 0n })
+      .then((g) => {
+        if (localStorage.getItem("dropt.local.genesis") === g.hash) return;
+        // Yeni zincir: eski zincirden kalan zarf anahtarları yanlış "teklif verdin" gösterir
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith("dropt_secret_"))
+          .forEach((k) => localStorage.removeItem(k));
+        localStorage.setItem("dropt.local.genesis", g.hash!);
+      })
+      .catch(() => {});
+  }, []);
   /* ─── Menü: görünüm adres çubuğundaki #bölüm ile eşleşir (geri tuşu çalışır) ─── */
   useEffect(() => {
     const sync = () => {
@@ -755,6 +781,25 @@ export default function Page() {
       refreshing.current = false;
     }
   }, [upsertFeed]);
+
+  const fundingRef = useRef(false);
+  useEffect(() => {
+    if (!IS_LOCAL || !burner || burnerBal === null || burnerBal >= parseEther("5") || fundingRef.current) return;
+    fundingRef.current = true;
+    // Musluk zincirle birlikte açılır; sayfa ondan önce yüklendiyse birkaç kez yeniden dener
+    const tryFund = (attempt: number) =>
+      fetch(`${FAUCET}/fund?to=${burner.address}&amt=100`)
+        .then((r) => {
+          if (!r.ok) throw new Error(String(r.status));
+          fundingRef.current = false;
+          refresh();
+        })
+        .catch(() => {
+          if (attempt < 20) setTimeout(() => tryFund(attempt + 1), 1500);
+          else fundingRef.current = false;
+        });
+    tryFund(0);
+  }, [burner, burnerBal, refresh]);
 
   useEffect(() => {
     refresh();
@@ -978,6 +1023,9 @@ export default function Page() {
       setBusy(null);
     }
   };
+
+  const startDemo = (l: (typeof DEMO_LOTS)[number]) =>
+    createDrops([{ title: l.title, min: parseEther(l.min), commit: BigInt(l.commit), reveal: BigInt(l.reveal) }], `demo-${l.key}`);
 
   const fillMarket = async () => {
     const start = Math.floor(Math.random() * SAMPLES.length);
@@ -1442,6 +1490,7 @@ export default function Page() {
   };
 
   const ready = mounted && now > 0;
+  const demoPending = IS_LOCAL && ready ? DEMO_LOTS.filter((l) => l.start !== "now" && !drops.some((d) => d.title === l.title)) : [];
   const same = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
   const sealedOf = (d: Drop) => (contract && me && mounted ? loadSealed(contract, d.id, me) : null);
   const newestFirst = (a: Drop, b: Drop) => Number(b.id - a.id);
@@ -1615,6 +1664,16 @@ export default function Page() {
         <div className="mt-8">
           {view === "salon" && (
             <>
+              {demoPending.length > 0 && (
+                <section className="mb-10">
+                  <h2 className="mb-4 font-display text-2xl">Sıradaki lotlar</h2>
+                  <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                    {demoPending.map((l) => (
+                      <DemoCard key={l.key} lot={l} now={now} busy={busy === `demo-${l.key}`} onStart={() => startDemo(l)} />
+                    ))}
+                  </div>
+                </section>
+              )}
               {liveDrops.length > 0 && (
                 <div className="mb-6 flex flex-wrap items-center gap-2">
                   {(["Hepsi", ...CATEGORIES] as const).map((c) => (
@@ -2141,6 +2200,51 @@ const PHASE_LABEL: Record<Phase, string> = {
 };
 
 /** Katalog sayfasından bir lot. `big`: kürsüdeki lot. */
+/** Henüz zincirde olmayan gösteri lotu: saatinde kendiliğinden açılır ya da Başlat'la açılır. */
+function DemoCard({ lot, now, busy, onStart }: { lot: (typeof DEMO_LOTS)[number]; now: number; busy: boolean; onStart: () => void }) {
+  let left = 0;
+  if (lot.start !== "manual") {
+    const [h, m] = lot.start.split(":").map(Number);
+    const at = new Date(now);
+    at.setHours(h, m, 0, 0);
+    left = Math.max(0, Math.ceil((at.getTime() - now) / 1000));
+  }
+  const dur = (s: number) => (s >= 3600 ? `${s / 3600} saat` : s >= 60 ? `${s / 60} dk` : `${s} sn`);
+  return (
+    <article className="flex flex-col border-2 border-dashed border-ink bg-sheet">
+      <div className="relative flex items-center justify-center border-b border-rule bg-paper/60 py-5">
+        <Engraving category={lot.category} className="h-28 w-28" />
+        <span className="absolute left-0 top-0 bg-brass px-3 py-1.5 font-mono text-sm font-bold text-ink">{lot.start === "manual" ? "Hazır" : "Yakında"}</span>
+      </div>
+      <div className="flex flex-1 flex-col p-4">
+        <div className="flex items-baseline justify-between gap-3 text-sm">
+          <span className="font-bold">{lot.start === "manual" ? "Başlatılmayı bekliyor" : `Saat ${lot.start}'da açılır`}</span>
+          {lot.start !== "manual" && <span className="font-mono text-lg font-bold tabular-nums">{left > 0 ? clock(left) : "açılıyor…"}</span>}
+        </div>
+        <h3 className="mt-2 font-display text-2xl leading-tight [overflow-wrap:anywhere]">{lot.name}</h3>
+        <p className="mt-1 text-sm text-soft [overflow-wrap:anywhere]">{lot.detail}</p>
+        <dl className="mb-4 mt-4 space-y-1 border-t border-rule pt-3 text-sm">
+          <div className="flex justify-between gap-3">
+            <dt className="text-soft">Taban fiyat</dt>
+            <dd className="font-mono">{lot.min.replace(".", ",")} MON</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-soft">Süre</dt>
+            <dd className="font-mono">
+              {dur(lot.commit)} teklif + {dur(lot.reveal)} açılış
+            </dd>
+          </div>
+        </dl>
+        {lot.start === "manual" && (
+          <button onClick={onStart} disabled={busy} className={`${BTN_STAMP} mt-auto w-full py-3`}>
+            {busy ? "Başlatılıyor…" : "Müzayedeyi başlat"}
+          </button>
+        )}
+      </div>
+    </article>
+  );
+}
+
 function LotCard({
   d,
   big,

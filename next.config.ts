@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // `npm run local` ayrı klasöre derler: testnet sürümüyle (npm run dev) yan yana çalışabilsin
+  distDir: process.env.DROPT_DIST_DIR || ".next",
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

@@ -46,10 +46,15 @@ başkasının mührünü kopyalamak işe yaramaz.
 
 ```bash
 npm install
-npm run dev              # http://localhost:3000
+npm run dev              # http://localhost:3000 (Monad testnet)
+npm run local            # http://localhost:3005 (yerel Monad kopyası + hazır lotlar)
 npm run compile          # kontratı derle → app/sealed-artifact.ts
-npm i -D ganache && npm run test:contract
+npm run test:contract
 ```
+
+`npm run local` MetaMask ve gerçek MON gerektirmez: yerel zinciri (chainId 10143) açar, kontratı yayınlar,
+hızlı cüzdanı test MON'uyla doldurur ve `app/demo-lots.json`'daki lotları getirir. Şu an: Macintosh (2 saat,
+hemen açık), Nokia 8110 (saat 16:30'da kendiliğinden açılır), Walkman ("Müzayedeyi başlat" ile, 20 sn).
 
 `.env.local`:
 
