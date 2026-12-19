@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "compile": "node scripts/compile.mjs",
-    "test:contract": "node contracts/test/DroptDutch.test.mjs contracts/out/DroptDutch.json"
+    "test:contract": "node contracts/test/DroptSealed.test.mjs contracts/out/DroptSealed.json",
+    "test:dutch": "node contracts/test/DroptDutch.test.mjs contracts/out/DroptDutch.json"
   },
   "dependencies": {
     "next": "16.5.3",
