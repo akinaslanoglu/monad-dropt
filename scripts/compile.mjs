@@ -42,4 +42,26 @@ fs.writeFileSync(
   path.join(root, "contracts", "out", "DroptDutch.json"),
   JSON.stringify({ abi: c.abi, bytecode }, null, 2)
 );
+
+// Hücum demosunun fonlayıcısı ayrı derlenir; DroptDutch'ın bytecode'u etkilenmez.
+const funderOut = JSON.parse(
+  solc.compile(
+    JSON.stringify({
+      ...input,
+      sources: { "DemoFunder.sol": { content: fs.readFileSync(path.join(root, "contracts", "DemoFunder.sol"), "utf8") } },
+    })
+  )
+);
+const funderErrors = (funderOut.errors || []).filter((e) => e.severity === "error");
+for (const e of funderErrors) console.error(e.formattedMessage);
+if (funderErrors.length) process.exit(1);
+const f = funderOut.contracts["DemoFunder.sol"].DemoFunder;
+fs.writeFileSync(
+  path.join(root, "app", "funder-artifact.ts"),
+  `// OTOMATİK ÜRETİLDİ — scripts/compile.mjs
+export const FUNDER_ABI = ${JSON.stringify(f.abi, null, 2)} as const;
+
+export const FUNDER_BYTECODE = "0x${f.evm.bytecode.object}" as const;
+`
+);
 console.log(`OK: solc ${solc.version()} — bytecode ${(bytecode.length - 2) / 2} bayt`);

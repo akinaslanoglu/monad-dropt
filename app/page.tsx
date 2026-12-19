@@ -9,10 +9,13 @@ import {
   createWalletClient,
   custom,
   decodeErrorResult,
+  encodeDeployData,
   encodeFunctionData,
   formatEther,
+  formatTransactionReceipt,
   http,
   isAddress,
+  keccak256,
   parseEther,
   parseEventLogs,
   type Address,
@@ -26,6 +29,7 @@ import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 
 import { defineChain } from "viem";
 import { monadTestnet } from "viem/chains";
 import { DROPT_ABI, DROPT_BYTECODE } from "./dropt-artifact";
+import { FUNDER_ABI, FUNDER_BYTECODE } from "./funder-artifact";
 
 declare global {
   interface Window {
@@ -47,6 +51,7 @@ const ENV_CONTRACT = process.env.NEXT_PUBLIC_DROPT_ADDRESS ?? "";
 const POLL_MS = CUSTOM_RPC ? 100 : 250; // makbuz sorgu aralığı = onay süresi ölçüm hassasiyeti
 const REFRESH_MS = 2000; // ilanlar + bakiyeler + event'ler: tek HTTP batch
 const PRICE_SAFETY_SEC = 4n; // fiyatı 4 sn önceki (daha yüksek) değerden gönder; fazlası kontratta anında iade
+const SYNC_TIMEOUT_MS = 4000; // eth_sendRawTransactionSync bekleme sınırı; aşılırsa normal makbuz sorgusu devralır
 const RESERVE_GAP_BLOCKS = 4n; // Monad reserve balance kuralı: aynı cüzdandan değer transferleri arası ≥ k(3) blok
 
 const LS = {
@@ -255,9 +260,38 @@ async function reserveGuard(addr: Address, onWait?: () => void) {
   }
 }
 
+/** Senkron gönderimle makbuzu zaten gelen tx'ler: confirm() bunları sorgulamadan kullanır. */
+const syncReceipts = new Map<Hash, TransactionReceipt>();
+
+/**
+ * Monad'ın senkron RPC'si: gönderim ve makbuz tek istekte döner, sorgu aralığı kadar gecikme olmaz.
+ * RPC desteklemezse ya da süre dolarsa aynı imzalı tx normal yolla gönderilir (nonce aynı → iki kez çalışamaz).
+ */
+async function sendRawSync(serializedTransaction: Hex): Promise<Hash> {
+  const hash = keccak256(serializedTransaction);
+  try {
+    // Süre tam sayı olmalı: Monad RPC'si hex değeri "Invalid params" ile reddediyor.
+    const raw = await publicClient.request<{ Method: string; Parameters: unknown; ReturnType: unknown }>(
+      { method: "eth_sendRawTransactionSync", params: [serializedTransaction, SYNC_TIMEOUT_MS] },
+      { retryCount: 0 },
+    );
+    if (raw) {
+      syncReceipts.set(hash, formatTransactionReceipt(raw as Parameters<typeof formatTransactionReceipt>[0]));
+      return hash;
+    }
+  } catch {}
+  try {
+    await publicClient.sendRawTransaction({ serializedTransaction });
+  } catch (e) {
+    // Senkron istek tx'i ağa ulaştırmış olabilir: öyleyse makbuz normal sorguyla gelir.
+    if (!/already known|known transaction|already exists|nonce too low|lower than the current nonce/i.test(String(e))) throw e;
+  }
+  return hash;
+}
+
 async function sendLocal(
   account: PrivateKeyAccount,
-  req: { to: Address; data?: Hex; value?: bigint; gas: bigint },
+  req: { to?: Address; data?: Hex; value?: bigint; gas: bigint; sync?: boolean },
   nonce?: number,
 ) {
   const fees = await getFees();
@@ -274,11 +308,11 @@ async function sendLocal(
     maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
   });
   const t0 = performance.now(); // ölçüm: imzalı tx ağa gönderildiği an
-  const hash = await publicClient.sendRawTransaction({ serializedTransaction });
+  const hash = req.sync ? await sendRawSync(serializedTransaction) : await publicClient.sendRawTransaction({ serializedTransaction });
   return { hash, t0 };
 }
 
-async function sendTx(actor: Actor, wallet: WalletClient | null, req: { to: Address; data?: Hex; value?: bigint; gas?: bigint }) {
+async function sendTx(actor: Actor, wallet: WalletClient | null, req: { to?: Address; data?: Hex; value?: bigint; gas?: bigint; sync?: boolean }) {
   if (actor.kind === "mm") {
     if (!wallet) throw new Error("Cüzdan bağlı değil");
     const hash = await wallet.sendTransaction({
@@ -306,6 +340,11 @@ type Waiter = { resolve: (r: TransactionReceipt) => void; reject: (e: unknown) =
 const waiters = new Map<Hash, Waiter[]>();
 let pollerOn = false;
 function waitReceipt(hash: Hash, timeoutMs = 90_000): Promise<TransactionReceipt> {
+  const ready = syncReceipts.get(hash);
+  if (ready) {
+    syncReceipts.delete(hash);
+    return Promise.resolve(ready);
+  }
   return new Promise((resolve, reject) => {
     const arr = waiters.get(hash) ?? [];
     arr.push({ resolve, reject, deadline: Date.now() + timeoutMs });
@@ -377,7 +416,7 @@ async function withLock<T>(addr: Address, fn: () => Promise<T>): Promise<T> {
 async function sendGuarded(
   actor: Actor,
   wallet: WalletClient | null,
-  build: () => Promise<{ to: Address; data?: Hex; value?: bigint; gas?: bigint }>,
+  build: () => Promise<{ to?: Address; data?: Hex; value?: bigint; gas?: bigint; sync?: boolean }>,
   opts: { guard: boolean; onWait?: () => void },
 ) {
   const from = actor.kind === "mm" ? actor.address : actor.account.address;
@@ -831,7 +870,7 @@ export default function Page() {
           // fiyat, bekleme bittikten SONRA hesaplanır (daha taze = daha az iade)
           const value = priceWeiAt(lot, BigInt(Math.floor(chainNowSec())) - PRICE_SAFETY_SEC);
           const gas = act.kind === "local" ? await buyGas(contract, lot, from, value) : undefined;
-          return { to: contract, data, value, gas };
+          return { to: contract, data, value, gas, sync: true };
         },
         { guard: true, onWait: () => toast("info", "Monad reserve kuralı", "Aynı cüzdandan ardışık alım: 3 blok (~1 sn) sıraya alındı…") },
       );
@@ -980,15 +1019,20 @@ export default function Page() {
         .map((x, i) => ({ x, amt: bals[i] < needs[i] ? (needs[i] * 12n) / 10n - bals[i] : 0n }))
         .filter((y) => y.amt > 0n);
       const total = toFund.reduce((a, y) => a + y.amt, 0n);
-      if (total > 0n && burnerBal < total + 50_000n * fees.maxFeePerGas * BigInt(toFund.length)) {
+      if (total > 0n && burnerBal < total + (150_000n + 65_000n * BigInt(toFund.length)) * fees.maxFeePerGas) {
         throw new Error(`Hızlı cüzdanda ~${mon(total, 3)} MON gerekli, ${mon(burnerBal, 3)} var. 'Yükle' ile artır ya da ölçeği küçült.`);
       }
-      for (let i = 0; i < toFund.length; i++) {
-        setRush((r) => ({ ...r, msg: `Alıcı ${i + 1}/${toFund.length} fonlanıyor (Monad reserve kuralı: her transfer arası 3 blok)…` }));
-        const s = await sendGuarded({ kind: "local", account: b }, null, async () => ({ to: toFund[i].x.address, value: toFund[i].amt, gas: 21_000n }), {
-          guard: true,
+      if (toFund.length) {
+        // Tek işlem: N ayrı transfer reserve kuralı yüzünden her biri için 3 blok beklerdi
+        setRush((r) => ({ ...r, msg: `${toFund.length} alıcı tek işlemde fonlanıyor…` }));
+        const data = encodeDeployData({
+          abi: FUNDER_ABI,
+          bytecode: FUNDER_BYTECODE,
+          args: [toFund.map((y) => y.x.address), toFund.map((y) => y.amt)],
         });
-        await s.done;
+        const s = await sendGuarded({ kind: "local", account: b }, null, async () => ({ data, value: total, sync: true }), { guard: true });
+        const { receipt } = await s.done;
+        if (receipt.status !== "success") throw new Error("Alıcılar fonlanamadı, MON hızlı cüzdanda kaldı. Tekrar dene.");
       }
 
       // 2) İmzala: hepsi önceden imzalanır, sonra aynı anda ağa basılır

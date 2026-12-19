@@ -46,8 +46,8 @@ NEXT_PUBLIC_EXPLORER=https://testnet.monadvision.com   # explorer linkleri (vars
 ## Demo akışı (90 sn)
 
 Hazırlık (demodan önce): kontratı deploy et, **Hızlı Mod**'u aç, hızlı cüzdana ~2 MON yükle (0.1× ölçek),
-bir kez "Tek İlana Hücum" çalıştır ki alıcı cüzdanları fonlansın (Monad reserve kuralı yüzünden fonlama
-cüzdan başına ~2 sn sürer; sonraki hücumlar anlıktır).
+bir kez "Tek İlana Hücum" çalıştır ki alıcı cüzdanları fonlansın (hepsi tek işlemde fonlanır:
+`contracts/DemoFunder.sol`; bakiyesi yeten alıcı tekrar fonlanmaz).
 
 | sn | Ne gösterilir |
 |----|---------------|
@@ -65,4 +65,6 @@ cüzdan başına ~2 sn sürer; sonraki hücumlar anlıktır).
 - **Reserve balance kuralı:** 10 MON altındaki bir EOA, son 3 blokta başka tx gönderdiyse değer taşıyan
   tx'i revert olur. Arayüz aynı cüzdandan ardışık alımları otomatik 4 blok sıraya alır; hücumda her alıcı
   ayrı cüzdandır.
+- **Senkron gönderim:** Hızlı cüzdanla alımda `eth_sendRawTransactionSync` kullanılır; gönderim ve makbuz tek
+  istekte döner. RPC desteklemezse uygulama kendiliğinden normal gönderim + makbuz sorgusuna düşer.
 - **Gas limit üzerinden ücret:** Monad gas limit'i ücretlendirir; alım için gas Monad'da tahmin edilip ×1.3 verilir.
