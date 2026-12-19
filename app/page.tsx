@@ -51,6 +51,15 @@ const ENV_CONTRACT = process.env.NEXT_PUBLIC_DROPT_SEALED_ADDRESS ?? "";
 /** `npm run local` ile açıldıysa yerel musluk adresi gelir: yerel gösteri modu. */
 const FAUCET = process.env.NEXT_PUBLIC_DROPT_FAUCET ?? "";
 const IS_LOCAL = !!FAUCET;
+/** Hazır lotun açılma anı (ms): "now" hemen, "HH:MM" bugün o saat, "manual" hiçbir zaman. */
+const demoDueAt = (l: { start: string }, now: number) => {
+  if (l.start === "now") return 0;
+  if (l.start === "manual") return Infinity;
+  const [h, m] = l.start.split(":").map(Number);
+  const at = new Date(now);
+  at.setHours(h, m, 0, 0);
+  return at.getTime();
+};
 type DemoLot = { key: string; name: string; detail: string; condition: Condition; category: Category; min: string; commit: number; reveal: number; start: string };
 const DEMO_LOTS = (demoLots.lots as DemoLot[]).map((l) => ({ ...l, title: lotTitle(l) }));
 
@@ -491,6 +500,8 @@ export default function Page() {
   const [contract, setContract] = useState<Address | null>(null);
   const [addrInput, setAddrInput] = useState("");
   const [drops, setDrops] = useState<Drop[]>([]);
+  /** Lot listesi hangi kontrat için zincirden gerçekten okundu (boş liste ≠ yüklenmedi). */
+  const [dropsFor, setDropsFor] = useState<Address | null>(null);
   const [mine, setMine] = useState<Record<string, Mine>>({});
   const [treasury, setTreasury] = useState<bigint>(0n);
   const [stuck, setStuck] = useState<bigint>(0n); // gönderilemeyip kontratta bekleyen ödemem
@@ -761,7 +772,10 @@ export default function Page() {
     } catch {}
     try {
       const [all, tb, mb, bb, botBals, my, waiting] = await readsP;
-      if (all) setDrops(all.map((d) => ({ ...d })));
+      if (all && c === contractRef.current) {
+        setDrops(all.map((d) => ({ ...d })));
+        setDropsFor(c);
+      }
       if (tb !== null) setTreasury(tb);
       setMmBal(mb);
       setBurnerBal(bb);
@@ -783,6 +797,8 @@ export default function Page() {
   }, [upsertFeed]);
 
   const fundingRef = useRef(false);
+  const startDemoRef = useRef<(l: (typeof DEMO_LOTS)[number]) => Promise<boolean>>(async () => false);
+  const autoTriedRef = useRef(new Set<string>());
   useEffect(() => {
     if (!IS_LOCAL || !burner || burnerBal === null || burnerBal >= parseEther("5") || fundingRef.current) return;
     fundingRef.current = true;
@@ -810,6 +826,7 @@ export default function Page() {
   useEffect(() => {
     setOwner(null);
     setDrops([]);
+    setDropsFor(null);
     setFeed([]);
     logsFromRef.current = null;
     logGapsRef.current = [];
@@ -1026,6 +1043,7 @@ export default function Page() {
 
   const startDemo = (l: (typeof DEMO_LOTS)[number]) =>
     createDrops([{ title: l.title, min: parseEther(l.min), commit: BigInt(l.commit), reveal: BigInt(l.reveal) }], `demo-${l.key}`);
+  startDemoRef.current = startDemo;
 
   const fillMarket = async () => {
     const start = Math.floor(Math.random() * SAMPLES.length);
@@ -1490,7 +1508,18 @@ export default function Page() {
   };
 
   const ready = mounted && now > 0;
-  const demoPending = IS_LOCAL && ready ? DEMO_LOTS.filter((l) => l.start !== "now" && !drops.some((d) => d.title === l.title)) : [];
+  const dropsLoaded = !!contract && dropsFor === contract;
+  // Yerelde "now" lotlarını betik açar; testnette hepsi buradan açılır
+  const demoPending = dropsLoaded ? DEMO_LOTS.filter((l) => !(IS_LOCAL && l.start === "now") && !drops.some((d) => d.title === l.title)) : [];
+  // Testnet: vakti gelen hazır lotu, hızlı cüzdan doluysa kendiliğinden aç (her lot için bir kez dener)
+  const demoDue = !IS_LOCAL && fastMode && !!burner && (burnerBal ?? 0n) > parseEther("0.1") && !busy
+    ? demoPending.find((l) => demoDueAt(l, now) <= now && !autoTriedRef.current.has(`${contract}:${l.key}`))
+    : undefined;
+  useEffect(() => {
+    if (!demoDue) return;
+    autoTriedRef.current.add(`${contract}:${demoDue.key}`);
+    void startDemoRef.current(demoDue);
+  }, [demoDue, contract]);
   const same = (a?: string | null, b?: string | null) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
   const sealedOf = (d: Drop) => (contract && me && mounted ? loadSealed(contract, d.id, me) : null);
   const newestFirst = (a: Drop, b: Drop) => Number(b.id - a.id);
@@ -1669,7 +1698,14 @@ export default function Page() {
                   <h2 className="mb-4 font-display text-2xl">Sıradaki lotlar</h2>
                   <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
                     {demoPending.map((l) => (
-                      <DemoCard key={l.key} lot={l} now={now} busy={busy === `demo-${l.key}`} onStart={() => startDemo(l)} />
+                      <DemoCard
+                        key={l.key}
+                        lot={l}
+                        now={now}
+                        busy={busy === `demo-${l.key}`}
+                        canStart={l.start === "manual" || (!IS_LOCAL && demoDueAt(l, now) <= now)}
+                        onStart={() => startDemo(l)}
+                      />
                     ))}
                   </div>
                 </section>
@@ -2210,25 +2246,32 @@ const PHASE_LABEL: Record<Phase, string> = {
 
 /** Katalog sayfasından bir lot. `big`: kürsüdeki lot. */
 /** Henüz zincirde olmayan gösteri lotu: saatinde kendiliğinden açılır ya da Başlat'la açılır. */
-function DemoCard({ lot, now, busy, onStart }: { lot: (typeof DEMO_LOTS)[number]; now: number; busy: boolean; onStart: () => void }) {
-  let left = 0;
-  if (lot.start !== "manual") {
-    const [h, m] = lot.start.split(":").map(Number);
-    const at = new Date(now);
-    at.setHours(h, m, 0, 0);
-    left = Math.max(0, Math.ceil((at.getTime() - now) / 1000));
-  }
+function DemoCard({
+  lot,
+  now,
+  busy,
+  canStart,
+  onStart,
+}: {
+  lot: (typeof DEMO_LOTS)[number];
+  now: number;
+  busy: boolean;
+  canStart: boolean;
+  onStart: () => void;
+}) {
+  const timed = lot.start !== "manual" && lot.start !== "now";
+  const left = timed ? Math.max(0, Math.ceil((demoDueAt(lot, now) - now) / 1000)) : 0;
   const dur = (s: number) => (s >= 3600 ? `${s / 3600} saat` : s >= 60 ? `${s / 60} dk` : `${s} sn`);
   return (
     <article className="flex flex-col border-2 border-dashed border-ink bg-sheet">
       <div className="relative flex items-center justify-center border-b border-rule bg-paper/60 py-5">
         <Engraving category={lot.category} className="h-28 w-28" />
-        <span className="absolute left-0 top-0 bg-brass px-3 py-1.5 font-mono text-sm font-bold text-ink">{lot.start === "manual" ? "Hazır" : "Yakında"}</span>
+        <span className="absolute left-0 top-0 bg-brass px-3 py-1.5 font-mono text-sm font-bold text-ink">{timed && left > 0 ? "Yakında" : "Hazır"}</span>
       </div>
       <div className="flex flex-1 flex-col p-4">
         <div className="flex items-baseline justify-between gap-3 text-sm">
-          <span className="font-bold">{lot.start === "manual" ? "Başlatılmayı bekliyor" : `Saat ${lot.start}'da açılır`}</span>
-          {lot.start !== "manual" && <span className="font-mono text-lg font-bold tabular-nums">{left > 0 ? clock(left) : "açılıyor…"}</span>}
+          <span className="font-bold">{timed && left > 0 ? `Saat ${lot.start}'da açılır` : lot.start === "manual" ? "Başlatılmayı bekliyor" : "Açılmayı bekliyor"}</span>
+          {timed && <span className="font-mono text-lg font-bold tabular-nums">{left > 0 ? clock(left) : "açılıyor…"}</span>}
         </div>
         <h3 className="mt-2 font-display text-2xl leading-tight [overflow-wrap:anywhere]">{lot.name}</h3>
         <p className="mt-1 text-sm text-soft [overflow-wrap:anywhere]">{lot.detail}</p>
@@ -2244,7 +2287,7 @@ function DemoCard({ lot, now, busy, onStart }: { lot: (typeof DEMO_LOTS)[number]
             </dd>
           </div>
         </dl>
-        {lot.start === "manual" && (
+        {canStart && (
           <button onClick={onStart} disabled={busy} className={`${BTN_STAMP} mt-auto w-full py-3`}>
             {busy ? "Başlatılıyor…" : "Müzayedeyi başlat"}
           </button>
