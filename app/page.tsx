@@ -598,10 +598,21 @@ export default function Page() {
     setLots([]);
     logsFromRef.current = null;
     if (!contract) return;
-    publicClient
-      .readContract({ address: contract, abi: DROPT_ABI, functionName: "owner" })
-      .then(setOwner)
-      .catch(() => toast("err", "Kontrat okunamadı", "Adres Monad Testnet'te DroptDutch mi?"));
+    (async () => {
+      try {
+        const code = await publicClient.getCode({ address: contract });
+        if (!code || code === "0x") {
+          // Kod yoksa bu bir kontrat değil (ör. cüzdan adresi yapıştırılmış): bağlantıyı kaldır
+          localStorage.removeItem(LS.contract);
+          setContract(null);
+          toast("err", "Bu adreste kontrat yok", `${short(contract)} bir cüzdan adresi. 'Kontratı yayınla' ile yeni kontrat yayınla.`);
+          return;
+        }
+        setOwner(await publicClient.readContract({ address: contract, abi: DROPT_ABI, functionName: "owner" }));
+      } catch {
+        toast("err", "Kontrat okunamadı", "RPC yoğun olabilir ya da adres Dropt kontratı değil. Birkaç saniye sonra sayfayı yenile.");
+      }
+    })();
   }, [contract, toast]);
 
   /* ════════════════ Eylemler ════════════════ */
@@ -682,9 +693,16 @@ export default function Page() {
     }
   };
 
-  const useAddress = () => {
+  const useAddress = async () => {
     const a = addrInput.trim();
     if (!isAddress(a)) return toast("err", "Geçersiz adres");
+    try {
+      const code = await publicClient.getCode({ address: a });
+      if (!code || code === "0x")
+        return toast("err", "Bu bir kontrat adresi değil", "Cüzdan adresi yapıştırılmış olabilir. Önce 'Kontratı yayınla' ile yayınla.");
+    } catch {
+      return toast("err", "Adres kontrol edilemedi", "RPC yoğun olabilir, birkaç saniye sonra tekrar dene.");
+    }
     localStorage.setItem(LS.contract, a);
     setContract(a);
   };
