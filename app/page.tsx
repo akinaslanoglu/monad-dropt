@@ -50,6 +50,8 @@ const POLL_MS = 250; // makbuz sorgu aralığı = onay süresi ölçüm hassasiy
 const REFRESH_MS = 3000; // ihaleler + bakiyeler + event'ler: tek HTTP batch
 const RESERVE_GAP_BLOCKS = 4n; // Monad reserve balance kuralı: aynı cüzdandan değer transferleri arası ≥ k(3) blok
 const FIRST_LOOKBACK = 2500n; // ilk açılışta geriye dönük event taraması (~15 dk)
+const LOG_RANGE = 100n; // ücretsiz RPC'ler tek getLogs sorgusunda en çok 100 blok veriyor
+const LOG_CHUNKS = 3; // her yenilemede geçmişten taranan parça sayısı
 
 const LS = {
   contract: "dropt.sealed.contract.v1",
@@ -232,7 +234,6 @@ function errorDetail(e: unknown): string {
 
 const lastBlockOf = new Map<string, bigint>();
 const inflightOf = new Map<string, Set<Promise<TransactionReceipt>>>();
-const gasCache = new Map<string, bigint>();
 let feeCache: { at: number; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } | null = null;
 
 async function getFees(force = false) {
@@ -435,6 +436,7 @@ export default function Page() {
   const [drops, setDrops] = useState<Drop[]>([]);
   const [mine, setMine] = useState<Record<string, Mine>>({});
   const [treasury, setTreasury] = useState<bigint>(0n);
+  const [stuck, setStuck] = useState<bigint>(0n); // gönderilemeyip kontratta bekleyen ödemem
   const [owner, setOwner] = useState<Address | null>(null);
   const [mmBal, setMmBal] = useState<bigint | null>(null);
 
@@ -493,7 +495,11 @@ export default function Page() {
   const upsertFeed = useCallback((hash: Hash, patch: Partial<FeedItem>, via: Via) => {
     setFeed((prev) => {
       const i = prev.findIndex((x) => x.hash === hash);
-      if (i === -1) return [{ hash, kind: "commit", status: "pending", via, at: Date.now(), ...patch } as FeedItem, ...prev].slice(0, 120);
+      // Geçmiş sonradan tarandığı için blok sırasına dizilir (bekleyenler en üstte)
+      if (i === -1)
+        return [{ hash, kind: "commit", status: "pending", via, at: Date.now(), ...patch } as FeedItem, ...prev]
+          .sort((a, b) => (a.block === b.block ? 0 : a.block === undefined ? -1 : b.block === undefined ? 1 : b.block > a.block ? 1 : -1))
+          .slice(0, 120);
       const copy = prev.slice();
       const merged = { ...copy[i] };
       for (const [k, v] of Object.entries(patch)) if (v !== undefined) (merged as Record<string, unknown>)[k] = v;
@@ -521,7 +527,7 @@ export default function Page() {
   useEffect(() => {
     const sync = () => {
       const h = window.location.hash.slice(1);
-      setView(isView(h) ? h : "salon");
+      setView(isView(h) ? h : h === "kayit" ? "gosteri" : "salon"); // #kayit: eski bağlantılar
       window.scrollTo(0, 0);
     };
     sync();
@@ -574,7 +580,8 @@ export default function Page() {
   /* ─── Periyodik yenileme: tek HTTP batch ─── */
   const refreshing = useRef(false);
   const latestRef = useRef<bigint | null>(null);
-  const logsFromRef = useRef<bigint | null>(null);
+  const logsFromRef = useRef<bigint | null>(null); // sıradaki taranmamış blok
+  const logGapsRef = useRef<[bigint, bigint][]>([]); // taranacak parçalar, yeniden eskiye
   const refresh = useCallback(async () => {
     if (refreshing.current) return;
     refreshing.current = true;
@@ -584,13 +591,19 @@ export default function Page() {
     const me = fastRef.current && bu ? bu.address : acc;
     const bots = storedBots();
     const latestKnown = latestRef.current;
-    let from = logsFromRef.current;
-    if (latestKnown !== null && from === null) from = latestKnown > FIRST_LOOKBACK ? latestKnown - FIRST_LOOKBACK : 0n;
-    if (latestKnown !== null && from !== null && latestKnown - from > FIRST_LOOKBACK) from = latestKnown - FIRST_LOOKBACK;
-    const logsP =
-      c && latestKnown !== null && from !== null && from <= latestKnown
-        ? publicClient.getContractEvents({ address: c, abi: SEALED_ABI, fromBlock: from, toBlock: latestKnown })
-        : Promise.resolve([]);
+    // Yeni bloklar kuyruğun başına parça parça eklenir; her turda en yeni birkaç parça sorulur
+    if (c && latestKnown !== null) {
+      const oldest = latestKnown > FIRST_LOOKBACK ? latestKnown - FIRST_LOOKBACK : 0n;
+      const from = logsFromRef.current !== null && logsFromRef.current > oldest ? logsFromRef.current : oldest;
+      const fresh: [bigint, bigint][] = [];
+      for (let to = latestKnown; to >= from; to -= LOG_RANGE) fresh.push([to - LOG_RANGE + 1n > from ? to - LOG_RANGE + 1n : from, to]);
+      logGapsRef.current = [...fresh, ...logGapsRef.current];
+      logsFromRef.current = latestKnown + 1n;
+    }
+    const chunks = c ? logGapsRef.current.splice(0, LOG_CHUNKS) : [];
+    const logsP = Promise.allSettled(
+      chunks.map(([fromBlock, toBlock]) => publicClient.getContractEvents({ address: c!, abi: SEALED_ABI, fromBlock, toBlock })),
+    );
     // Benim teklif durumum: bitmemişler + son 9 + bu tarayıcıdan zarf verdiğim ihaleler
     const settledIds = dropsRef.current.filter((d) => d.settled).map((d) => d.id);
     const watch = dropsRef.current
@@ -615,13 +628,16 @@ export default function Page() {
             ),
           )
         : Promise.resolve(null),
+      c && me ? publicClient.readContract({ address: c, abi: SEALED_ABI, functionName: "pendingWithdrawals", args: [me] }) : Promise.resolve(0n),
     ]);
     readsP.catch(() => {});
     try {
-      const [bnR, logsR] = await Promise.allSettled([bnP, logsP]);
-      if (logsR.status === "fulfilled" && latestKnown !== null) {
-        logsFromRef.current = latestKnown + 1n;
-        for (const l of logsR.value) {
+      const [bnR, logsR] = await Promise.all([bnP.then((v) => v, () => null), logsP]);
+      // Bu sırada kontrat değiştiyse sonuçlar eski kontrata aittir
+      if (c === contractRef.current) {
+        // Alınamayan parça kaybolmasın: sonraki turda yeniden denenir
+        logGapsRef.current = [...chunks.filter((_, i) => logsR[i].status === "rejected"), ...logGapsRef.current];
+        for (const l of logsR.flatMap((x) => (x.status === "fulfilled" ? x.value : []))) {
           if (!l.transactionHash) continue;
           const base = { block: l.blockNumber ?? undefined, status: "success" as const };
           if (l.eventName === "BidCommitted")
@@ -647,14 +663,15 @@ export default function Page() {
             );
         }
       }
-      if (bnR.status === "fulfilled") latestRef.current = bnR.value;
+      if (bnR !== null) latestRef.current = bnR;
     } catch {}
     try {
-      const [all, tb, mb, bb, botBals, my] = await readsP;
+      const [all, tb, mb, bb, botBals, my, waiting] = await readsP;
       if (all) setDrops(all.map((d) => ({ ...d })));
       if (tb !== null) setTreasury(tb);
       setMmBal(mb);
       setBurnerBal(bb);
+      setStuck(waiting);
       setBotBal(bots.length ? botBals.reduce((a, b) => a + b, 0n) : null);
       if (my) {
         const m: Record<string, Mine> = {};
@@ -682,6 +699,7 @@ export default function Page() {
     setDrops([]);
     setFeed([]);
     logsFromRef.current = null;
+    logGapsRef.current = [];
     if (!contract) return;
     (async () => {
       try {
@@ -1042,6 +1060,25 @@ export default function Page() {
       toast("err", "Geri alınamadı", errorDetail(e));
     } finally {
       markPending(d, null);
+    }
+  };
+
+  const withdrawStuck = async () => {
+    const act = requireReady();
+    if (!act || !contract) return;
+    setBusy("stuck");
+    try {
+      const data = encodeFunctionData({ abi: SEALED_ABI, functionName: "withdrawPending" });
+      const s = await sendGuarded(act, walletRef.current, async () => ({ to: contract, data }), { guard: false });
+      const { receipt, ms } = await s.done;
+      if (receipt.status !== "success") throw new Error("İşlem reddedildi");
+      toast("ok", `Bekleyen ödemen geldi • ${ms}ms`, `${mon(stuck)} MON → ${short(addrOf(act))}`);
+      setStuck(0n);
+      refresh();
+    } catch (e) {
+      toast("err", "Ödeme çekilemedi", errorDetail(e));
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -1468,6 +1505,17 @@ export default function Page() {
           </button>
         )}
 
+        {stuck > 0n && (
+          <div className={`${PANEL} mt-5 flex flex-wrap items-center justify-between gap-3`}>
+            <p>
+              <b>{mon(stuck)} MON</b> ödemen cüzdanına gönderilemedi, kontratta seni bekliyor.
+            </p>
+            <button onClick={withdrawStuck} disabled={!!busy} className={BTN_INK}>
+              {busy === "stuck" ? "Çekiliyor…" : "Cüzdanıma çek"}
+            </button>
+          </div>
+        )}
+
         {/* ═══ Kontratı bağla ═══ */}
         {mounted && !contract && view !== "nasil" && view !== "cuzdan" && (
           <section className={`${PANEL} mt-6`}>
@@ -1616,17 +1664,6 @@ export default function Page() {
                     </dl>
                   </div>
                 </div>
-                <div className={PANEL}>
-                  <h2 className="font-bold">Sunum için örnek lotlar</h2>
-                  <p className="mt-1 text-sm text-soft">Koleksiyoncuların aradığı modellerden dört lot açar, teklif süresi 30 saniye. Parçalar temsilidir.</p>
-                  <button onClick={fillMarket} disabled={!!busy} className={`${BTN_LINE} mt-3 w-full`}>
-                    {busy === "market" ? "Lotlar açılıyor…" : "Dört örnek lot aç"}
-                  </button>
-                  <label className="mt-3 flex items-center justify-between gap-2 text-sm text-soft">
-                    Örnek fiyat ölçeği
-                    <ScaleSelect scale={scale} on={changeScale} />
-                  </label>
-                </div>
               </div>
             </div>
           )}
@@ -1699,7 +1736,8 @@ export default function Page() {
             ))}
 
           {view === "gosteri" && (
-            <div className={`${PANEL} max-w-3xl`}>
+            <div className="grid items-start gap-6 lg:grid-cols-[1fr_20rem]">
+            <div className={PANEL}>
               <div className="flex flex-wrap items-center gap-5">
                 <label className="flex items-center gap-2 text-sm">
                   Alıcı sayısı
@@ -1763,62 +1801,21 @@ export default function Page() {
                 </div>
               )}
             </div>
-          )}
-
-          {view === "cuzdan" && (
-            <div className="grid items-start gap-6 lg:grid-cols-2">
-              <section className={PANEL}>
-                <h2 className="text-lg font-bold">MetaMask</h2>
-                {account ? (
-                  <>
-                    <div className="mt-3 font-display text-4xl tabular-nums">{mmBal !== null ? `${mon(mmBal, 2)} MON` : "…"}</div>
-                    <a href={addrUrl(account)} target="_blank" rel="noreferrer" className="mt-2 inline-block font-mono text-sm underline hover:text-stamp">
-                      {short(account)}
-                    </a>
-                  </>
-                ) : (
-                  <>
-                    <p className="mt-1 text-soft">Her teklif için cüzdanın onay ister.</p>
-                    <button onClick={connect} className={`${BTN_INK} mt-4`}>
-                      MetaMask bağla
-                    </button>
-                  </>
-                )}
-              </section>
-              <section className={PANEL}>
-                <div className="flex items-center justify-between gap-3">
-                  <h2 className="text-lg font-bold">Hızlı cüzdan</h2>
-                  <button role="switch" aria-checked={fastMode} aria-label="Hızlı cüzdanı kullan" onClick={toggleFast} className="flex items-center gap-2 text-sm font-bold">
-                    {fastMode ? "Açık" : "Kapalı"}
-                    <span className={`relative h-7 w-12 rounded-full border-2 border-ink transition-colors ${fastMode ? "bg-brass" : "bg-sheet"}`}>
-                      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-ink transition-all ${fastMode ? "left-[22px]" : "left-0.5"}`} />
-                    </span>
-                  </button>
-                </div>
-                <p className="mt-1 text-soft">Onay penceresi açmadan mühürler. Anahtarı bu tarayıcıda durur, yalnızca testnet MON&apos;u koy.</p>
-                {burner && (
-                  <>
-                    <div className="mt-3 font-display text-4xl tabular-nums">{mon(burnerBal ?? 0n, 2)} MON</div>
-                    <button onClick={copyBurner} className="mt-2 text-sm underline hover:text-stamp">
-                      <span className="font-mono">{short(burner.address)}</span> adresini kopyala
-                    </button>
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      <input value={topUp} onChange={(e) => setTopUp(e.target.value)} className={`${INPUT} max-w-20 text-right font-mono`} aria-label="Yüklenecek MON" />
-                      <button onClick={fundBurner} disabled={!!busy} className={BTN_INK}>
-                        {busy === "fund" ? "Yükleniyor…" : "MetaMask'tan yükle"}
-                      </button>
-                      <button onClick={sweepBurner} disabled={!!busy} className={BTN_LINE} title="Kalan bakiyeyi MetaMask'a geri gönder">
-                        {busy === "sweep" ? "Gönderiliyor…" : "Geri gönder"}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </section>
+            <div className={PANEL}>
+              <h2 className="font-bold">Salonu örnek lotlarla doldur</h2>
+              <p className="mt-1 text-sm text-soft">Koleksiyoncuların aradığı modellerden dört lot açar, teklif süresi 30 saniye. Parçalar temsilidir.</p>
+              <button onClick={fillMarket} disabled={!!busy} className={`${BTN_LINE} mt-3 w-full`}>
+                {busy === "market" ? "Lotlar açılıyor…" : "Dört örnek lot aç"}
+              </button>
+            </div>
             </div>
           )}
 
-          {view === "kayit" &&
-            (feed.length === 0 ? (
+          {view === "gosteri" && (
+            <>
+              <h2 className="mb-1 mt-10 font-display text-2xl">Zincir kaydı</h2>
+              <p className="mb-4 text-soft">Salondaki son hareketler. Zarf kapalıyken yalnızca teminat görünür.</p>
+              {feed.length === 0 ? (
               <Empty text="Henüz işlem yok. Mühürler, açılışlar ve satışlar buraya düşer." action="Salona git" onAction={() => go("salon")} />
             ) : (
               <div className="overflow-x-auto border-2 border-ink bg-sheet">
@@ -1873,7 +1870,61 @@ export default function Page() {
                   </tbody>
                 </table>
               </div>
-            ))}
+            )}
+            </>
+          )}
+
+          {view === "cuzdan" && (
+            <div className="grid items-start gap-6 lg:grid-cols-2">
+              <section className={PANEL}>
+                <h2 className="text-lg font-bold">MetaMask</h2>
+                {account ? (
+                  <>
+                    <div className="mt-3 font-display text-4xl tabular-nums">{mmBal !== null ? `${mon(mmBal, 2)} MON` : "…"}</div>
+                    <a href={addrUrl(account)} target="_blank" rel="noreferrer" className="mt-2 inline-block font-mono text-sm underline hover:text-stamp">
+                      {short(account)}
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-1 text-soft">Her teklif için cüzdanın onay ister.</p>
+                    <button onClick={connect} className={`${BTN_INK} mt-4`}>
+                      MetaMask bağla
+                    </button>
+                  </>
+                )}
+              </section>
+              <section className={PANEL}>
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-lg font-bold">Hızlı cüzdan</h2>
+                  <button role="switch" aria-checked={fastMode} aria-label="Hızlı cüzdanı kullan" onClick={toggleFast} className="flex items-center gap-2 text-sm font-bold">
+                    {fastMode ? "Açık" : "Kapalı"}
+                    <span className={`relative h-7 w-12 rounded-full border-2 border-ink transition-colors ${fastMode ? "bg-brass" : "bg-sheet"}`}>
+                      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-ink transition-all ${fastMode ? "left-[22px]" : "left-0.5"}`} />
+                    </span>
+                  </button>
+                </div>
+                <p className="mt-1 text-soft">Onay penceresi açmadan mühürler. Anahtarı bu tarayıcıda durur, yalnızca testnet MON&apos;u koy.</p>
+                {burner && (
+                  <>
+                    <div className="mt-3 font-display text-4xl tabular-nums">{mon(burnerBal ?? 0n, 2)} MON</div>
+                    <button onClick={copyBurner} className="mt-2 text-sm underline hover:text-stamp">
+                      <span className="font-mono">{short(burner.address)}</span> adresini kopyala
+                    </button>
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <input value={topUp} onChange={(e) => setTopUp(e.target.value)} className={`${INPUT} max-w-20 text-right font-mono`} aria-label="Yüklenecek MON" />
+                      <button onClick={fundBurner} disabled={!!busy} className={BTN_INK}>
+                        {busy === "fund" ? "Yükleniyor…" : "MetaMask'tan yükle"}
+                      </button>
+                      <button onClick={sweepBurner} disabled={!!busy} className={BTN_LINE} title="Kalan bakiyeyi MetaMask'a geri gönder">
+                        {busy === "sweep" ? "Gönderiliyor…" : "Geri gönder"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </section>
+            </div>
+          )}
 
           {view === "nasil" && (
             <div className="grid items-start gap-6 lg:grid-cols-[1.4fr_1fr]">
@@ -1957,11 +2008,10 @@ const VIEWS = {
   satis: { menu: "Sattıklarım", title: "Sattıklarım", lead: "Bu cüzdanla müzayedeye çıkardığın lotlar." },
   cuzdan: { menu: "Cüzdan", title: "Cüzdan", lead: "Teklif verirken hangi cüzdanı kullanacağını buradan seç." },
   gosteri: {
-    menu: "Canlı gösteri",
+    menu: "Gösteri ve zincir kaydı",
     title: "Canlı gösteri",
     lead: "Ayrı cüzdanlar aynı lota aynı anda zarf verir, birlikte açar ve lot satılır. Monad'ın hızını göstermek için.",
   },
-  kayit: { menu: "Zincir kaydı", title: "Zincir kaydı", lead: "Salondaki her hareket. Zarf kapalıyken yalnızca teminat görünür." },
   nasil: { menu: "Kurallar ve kontrat", title: "Kurallar ve kontrat", lead: "Kapalı zarf müzayedesi nasıl işler, para nereye gider." },
 } as const;
 type View = keyof typeof VIEWS;
@@ -1970,7 +2020,7 @@ const isView = (s: string): s is View => Object.prototype.hasOwnProperty.call(VI
 const MENU: { title: string; items: View[] }[] = [
   { title: "Müzayede", items: ["salon", "arsiv"] },
   { title: "Benim", items: ["teklif", "satis", "cuzdan"] },
-  { title: "Perde arkası", items: ["nasil", "kayit", "gosteri"] },
+  { title: "Perde arkası", items: ["nasil", "gosteri"] },
 ];
 
 const RULES = [
