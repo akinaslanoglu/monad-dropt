@@ -1,4 +1,38 @@
-# Dropt — Tükenmiş Parçaların Kapalı Zarf Müzayedesi (Monad Blitz Kayseri)
+# Dropt
+
+**Üretimi bitmiş koleksiyon parçaları için kapalı zarf müzayedesi. Monad Testnet üzerinde çalışır.**
+
+Kulaklık, saat, kamera gibi artık üretilmeyen parçalar mühürlü teklifle satılır. Alıcı teklifinin yalnızca mührünü (hash) ve bir teminat gönderir; tutar, zarf açılana kadar kimseye görünmez. Uygulamayı yapanlar da göremez.
+
+Monad Blitz Kayseri hackathonunda (19 Aralık 2026) bir günde geliştirildi. Testnet prototipidir, denetimden geçmedi; gerçek parayla kullanmayın.
+
+`Solidity` · `Next.js 16` · `TypeScript` · `viem` · `Tailwind CSS 4`
+
+**Hemen dene** (MetaMask ve MON gerekmez):
+
+```bash
+git clone https://github.com/akinaslanoglu/monad-dropt.git
+cd monad-dropt
+npm install
+npm run local            # http://localhost:3005
+```
+
+<details>
+<summary><b>English summary</b></summary>
+
+Dropt is a sealed-bid auction for discontinued collectibles, built in one day at the Monad Blitz Kayseri hackathon.
+
+**Commit:** the buyer submits only a hash of the bid plus a deposit. The amount stays hidden, even from us.
+
+**Reveal:** when bidding closes, buyers open their envelopes. When a higher bid is revealed, the previous leader is refunded.
+
+**Settle:** 95% goes to the seller and 5% to the treasury.
+
+The contract (`contracts/DroptSealed.sol`) is covered by 41 checks, including six commits and six reveals in a single block. It is a testnet prototype and has not been audited.
+
+</details>
+
+## Nasıl çalışır?
 
 Üretimi bitmiş kulaklıklar, saatler, kameralar ve koleksiyon parçaları **commit-reveal mühürlü teklif ihalesiyle** satılır.
 Alıcı önce teklifinin mührünü (hash) ve bir teminat kilitler; süre dolunca zarfını açar. En yüksek açılan
@@ -96,3 +130,5 @@ Hazırlık: kontratı yayınla, Hızlı Cüzdan'ı aç ve ~2 MON yükle (0.1× �
 
 - Akın Aslanoğlu — [@akinaslanoglu](https://github.com/akinaslanoglu)
 - Mustafa Ateş — [@Atomusti](https://github.com/Atomusti)
+
+Akın ağırlıklı olarak kontrat ve testler, teklif arayüzü, cüzdan işlemleri ve yerel gösteri ortamı üzerinde; Mustafa müzayede salonu ve menüler, zincir kaydı taraması, bekleyen ödemeler ve yedek RPC'ler üzerinde çalıştı.
