@@ -2,6 +2,10 @@
 
 **Üretimi bitmiş koleksiyon parçaları için kapalı zarf müzayedesi. Monad Testnet üzerinde çalışır.**
 
+🔗 **Canlı site:** https://monad-dropt-ten.vercel.app
+
+📄 **Kontrat (Monad Testnet):** [`0x0603F617Ae6ec767FB6864E9C27B4EA1C03AbC58`](https://testnet.monadvision.com/address/0x0603F617Ae6ec767FB6864E9C27B4EA1C03AbC58)
+
 Kulaklık, saat, kamera gibi artık üretilmeyen parçalar mühürlü teklifle satılır. Alıcı teklifinin yalnızca mührünü (hash) ve bir teminat gönderir; tutar, zarf açılana kadar kimseye görünmez. Uygulamayı yapanlar da göremez.
 
 Monad Blitz Kayseri hackathonunda (19 Aralık 2026) bir günde geliştirildi. Testnet prototipidir, denetimden geçmedi; gerçek parayla kullanmayın.
